@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getCurrentUser } from "@/lib/auth";
+import { getApiWorkspaceContext } from "@/lib/auth";
 import {
   deleteKnowledgeArticle,
   updateKnowledgeArticle,
@@ -11,8 +11,8 @@ interface RouteParams {
 }
 
 export async function PATCH(request: Request, { params }: RouteParams) {
-  const user = await getCurrentUser();
-  if (!user) {
+  const ctx = await getApiWorkspaceContext();
+  if (!ctx) {
     return NextResponse.json({ error: "Nicht authentifiziert." }, { status: 401 });
   }
 
@@ -25,14 +25,13 @@ export async function PATCH(request: Request, { params }: RouteParams) {
       return NextResponse.json(
         {
           error:
-            parsed.error.issues[0]?.message ||
-            "Ungültige Artikeländerungen.",
+            parsed.error.issues[0]?.message || "Ungültige Artikeländerungen.",
         },
         { status: 400 }
       );
     }
 
-    const article = await updateKnowledgeArticle(user, id, parsed.data);
+    const article = await updateKnowledgeArticle(ctx, id, parsed.data);
     return NextResponse.json({ article });
   } catch (err) {
     const message =
@@ -45,14 +44,14 @@ export async function PATCH(request: Request, { params }: RouteParams) {
 }
 
 export async function DELETE(_request: Request, { params }: RouteParams) {
-  const user = await getCurrentUser();
-  if (!user) {
+  const ctx = await getApiWorkspaceContext();
+  if (!ctx) {
     return NextResponse.json({ error: "Nicht authentifiziert." }, { status: 401 });
   }
 
   try {
     const { id } = await params;
-    await deleteKnowledgeArticle(user, id);
+    await deleteKnowledgeArticle(ctx, id);
     return NextResponse.json({ success: true });
   } catch (err) {
     const message =

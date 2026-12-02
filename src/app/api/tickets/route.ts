@@ -1,17 +1,17 @@
 import { NextResponse } from "next/server";
-import { getCurrentUser } from "@/lib/auth";
+import { getApiWorkspaceContext } from "@/lib/auth";
 import { createTicket, listTickets } from "@/lib/repository";
 import { createTicketSchema } from "@/lib/validations";
 import { TicketCategory, TicketPriority, TicketStatus } from "@/types/domain";
 
 export async function GET(request: Request) {
-  const user = await getCurrentUser();
-  if (!user) {
+  const ctx = await getApiWorkspaceContext();
+  if (!ctx) {
     return NextResponse.json({ error: "Nicht authentifiziert." }, { status: 401 });
   }
 
   const { searchParams } = new URL(request.url);
-  const result = await listTickets(user, {
+  const result = await listTickets(ctx, {
     search: searchParams.get("search") || undefined,
     status: (searchParams.get("status") as TicketStatus | "Alle") || "Alle",
     priority: (searchParams.get("priority") as TicketPriority | "Alle") || "Alle",
@@ -32,8 +32,8 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  const user = await getCurrentUser();
-  if (!user) {
+  const ctx = await getApiWorkspaceContext();
+  if (!ctx) {
     return NextResponse.json({ error: "Nicht authentifiziert." }, { status: 401 });
   }
 
@@ -52,7 +52,7 @@ export async function POST(request: Request) {
       );
     }
 
-    const created = await createTicket(user, parsed.data);
+    const created = await createTicket(ctx, parsed.data);
     return NextResponse.json({ ticket: created }, { status: 201 });
   } catch (err) {
     return NextResponse.json(

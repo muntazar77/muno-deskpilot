@@ -2,12 +2,13 @@ import React from "react";
 import Link from "next/link";
 import { ShieldAlert } from "lucide-react";
 import { TicketDetailWorkspace } from "@/components/tickets/ticket-detail-workspace";
+import { isGeminiConfigured } from "@/lib/ai-service";
 import {
   canDeleteTicket,
   canStaffManageTickets,
   canUseAITools,
   canViewInternalNotes,
-  requireAuth,
+  requireWorkspaceContext,
 } from "@/lib/auth";
 import { getTicketDetail, listSupportAgents } from "@/lib/repository";
 
@@ -16,26 +17,26 @@ export default async function TicketDetailPage({
 }: {
   params: Promise<{ id: string }>;
 }) {
-  const user = await requireAuth();
+  const ctx = await requireWorkspaceContext();
   const { id } = await params;
 
   const [bundle, agents] = await Promise.all([
-    getTicketDetail(user, id),
-    listSupportAgents(),
+    getTicketDetail(ctx, id),
+    listSupportAgents(ctx),
   ]);
 
   if (!bundle) {
     return (
-      <div className="mx-auto max-w-lg rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-2xs dark:border-slate-800 dark:bg-slate-900">
-        <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-rose-50 text-rose-600 dark:bg-rose-950/60">
+      <div className="mx-auto max-w-lg rounded-xl border border-slate-200 bg-white p-8 text-center shadow-[var(--md-shadow-xs)]">
+        <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full border border-rose-200 bg-rose-50 text-rose-600">
           <ShieldAlert aria-hidden="true" className="h-6 w-6" />
         </div>
-        <h1 className="mt-4 text-lg font-bold text-slate-900 dark:text-white">
+        <h1 className="mt-4 text-lg font-bold text-slate-900">
           Ticket nicht gefunden oder keine Berechtigung
         </h1>
-        <p className="mt-2 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
-          Das angeforderte Ticket existiert nicht oder Sie haben mit Ihrer
-          aktuellen Rolle keinen Zugriff auf fremde Mitarbeitertickets.
+        <p className="mt-2 text-xs leading-relaxed text-slate-600">
+          Das angeforderte Ticket existiert in diesem Arbeitsbereich nicht oder
+          Sie haben mit Ihrer Rolle keinen Zugriff darauf.
         </p>
         <div className="mt-6">
           <Link
@@ -52,12 +53,12 @@ export default async function TicketDetailPage({
   return (
     <TicketDetailWorkspace
       bundle={bundle}
-      currentUser={user}
       agents={agents}
-      isStaff={canStaffManageTickets(user)}
-      canDelete={canDeleteTicket(user)}
-      canUseAI={canUseAITools(user)}
-      canSeeInternal={canViewInternalNotes(user)}
+      isStaff={canStaffManageTickets(ctx.role)}
+      canDelete={canDeleteTicket(ctx.role)}
+      canUseAI={canUseAITools(ctx.role)}
+      canSeeInternal={canViewInternalNotes(ctx.role)}
+      isGeminiLive={isGeminiConfigured()}
     />
   );
 }

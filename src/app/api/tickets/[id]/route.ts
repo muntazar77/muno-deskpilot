@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getCurrentUser } from "@/lib/auth";
+import { getApiWorkspaceContext } from "@/lib/auth";
 import { deleteTicket, getTicketDetail, updateTicket } from "@/lib/repository";
 import { updateTicketSchema } from "@/lib/validations";
 
@@ -8,13 +8,13 @@ interface RouteParams {
 }
 
 export async function GET(_request: Request, { params }: RouteParams) {
-  const user = await getCurrentUser();
-  if (!user) {
+  const ctx = await getApiWorkspaceContext();
+  if (!ctx) {
     return NextResponse.json({ error: "Nicht authentifiziert." }, { status: 401 });
   }
 
   const { id } = await params;
-  const bundle = await getTicketDetail(user, id);
+  const bundle = await getTicketDetail(ctx, id);
   if (!bundle) {
     return NextResponse.json(
       { error: "Ticket nicht gefunden oder Zugriff verweigert." },
@@ -26,8 +26,8 @@ export async function GET(_request: Request, { params }: RouteParams) {
 }
 
 export async function PATCH(request: Request, { params }: RouteParams) {
-  const user = await getCurrentUser();
-  if (!user) {
+  const ctx = await getApiWorkspaceContext();
+  if (!ctx) {
     return NextResponse.json({ error: "Nicht authentifiziert." }, { status: 401 });
   }
 
@@ -47,7 +47,7 @@ export async function PATCH(request: Request, { params }: RouteParams) {
       );
     }
 
-    const updated = await updateTicket(user, id, parsed.data);
+    const updated = await updateTicket(ctx, id, parsed.data);
     return NextResponse.json({ ticket: updated });
   } catch (err) {
     const message =
@@ -60,14 +60,14 @@ export async function PATCH(request: Request, { params }: RouteParams) {
 }
 
 export async function DELETE(_request: Request, { params }: RouteParams) {
-  const user = await getCurrentUser();
-  if (!user) {
+  const ctx = await getApiWorkspaceContext();
+  if (!ctx) {
     return NextResponse.json({ error: "Nicht authentifiziert." }, { status: 401 });
   }
 
   try {
     const { id } = await params;
-    await deleteTicket(user, id);
+    await deleteTicket(ctx, id);
     return NextResponse.json({ success: true });
   } catch (err) {
     const message =

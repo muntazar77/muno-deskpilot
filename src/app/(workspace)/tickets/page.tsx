@@ -3,7 +3,7 @@ import { TicketsTableClient } from "@/components/tickets/tickets-table-client";
 import {
   canDeleteTicket,
   canStaffManageTickets,
-  requireAuth,
+  requireWorkspaceContext,
 } from "@/lib/auth";
 import { listSupportAgents, listTickets } from "@/lib/repository";
 
@@ -12,25 +12,25 @@ export default async function TicketsPage({
 }: {
   searchParams: Promise<{ search?: string }>;
 }) {
-  const user = await requireAuth();
+  const ctx = await requireWorkspaceContext();
   const resolvedParams = await searchParams;
 
   const [ticketsResult, agents] = await Promise.all([
-    listTickets(user, { pageSize: 50 }),
-    listSupportAgents(),
+    listTickets(ctx, { pageSize: 50 }),
+    listSupportAgents(ctx),
   ]);
 
   return (
     <Suspense
       fallback={
-        <div className="h-96 animate-pulse rounded-xl bg-slate-100 dark:bg-slate-800" />
+        <div className="h-96 animate-pulse rounded-xl bg-slate-100" />
       }
     >
       <TicketsTableClient
         initialTickets={ticketsResult.items}
         agents={agents}
-        isStaff={canStaffManageTickets(user)}
-        canDelete={canDeleteTicket(user)}
+        isStaff={canStaffManageTickets(ctx.role)}
+        canDelete={canDeleteTicket(ctx.role)}
         initialSearch={resolvedParams.search || ""}
       />
     </Suspense>

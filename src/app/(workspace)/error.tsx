@@ -13,15 +13,15 @@ export default function WorkspaceError({
   return (
     <div
       role="alert"
-      className="mx-auto my-12 max-w-lg rounded-2xl border border-rose-200 bg-white p-8 text-center shadow-sm dark:border-rose-900/60 dark:bg-slate-900"
+      className="mx-auto my-12 max-w-lg rounded-xl border border-rose-200 bg-white p-8 text-center shadow-[var(--md-shadow-sm)]"
     >
-      <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-rose-50 text-rose-600 dark:bg-rose-950/60">
+      <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full border border-rose-200 bg-rose-50 text-rose-600">
         <AlertTriangle aria-hidden="true" className="h-6 w-6" />
       </div>
-      <h2 className="mt-4 text-lg font-bold text-slate-900 dark:text-white">
+      <h2 className="mt-4 text-lg font-bold text-slate-900">
         Ein unerwarteter Fehler ist aufgetreten
       </h2>
-      <p className="mt-2 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
+      <p className="mt-2 text-xs leading-relaxed text-slate-600">
         {error.message ||
           "Die angeforderte Ansicht konnte nicht geladen werden. Bitte versuchen Sie es erneut."}
       </p>

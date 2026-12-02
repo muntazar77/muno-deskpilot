@@ -1,10 +1,13 @@
 import { redirect } from "next/navigation";
-import { getCurrentUser } from "@/lib/auth";
+import { getAuthContext } from "@/lib/auth";
 
 export default async function HomePage() {
-  const user = await getCurrentUser();
-  if (user) {
+  const ctx = await getAuthContext();
+  if (ctx.userId && ctx.activeMembership && ctx.activeOrganization) {
     redirect("/dashboard");
+  }
+  if (ctx.userId) {
+    redirect("/onboarding");
   }
   redirect("/login");
 }

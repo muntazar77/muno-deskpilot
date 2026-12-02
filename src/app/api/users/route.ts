@@ -1,45 +1,42 @@
 import { NextResponse } from "next/server";
-import { canManageUsers, getCurrentUser } from "@/lib/auth";
-import { listAllProfiles, updateUserRoleOrStatus } from "@/lib/repository";
-import { updateUserRoleSchema } from "@/lib/validations";
-import { UserRole } from "@/types/domain";
+import { canManageWorkspace, getApiWorkspaceContext } from "@/lib/auth";
+import {
+  listOrganizationMembers,
+  updateOrganizationMember,
+} from "@/lib/repository";
+import { updateMemberRoleSchema } from "@/lib/validations";
 
-export async function GET(request: Request) {
-  const user = await getCurrentUser();
-  if (!user) {
+export async function GET() {
+  const ctx = await getApiWorkspaceContext();
+  if (!ctx) {
     return NextResponse.json({ error: "Nicht authentifiziert." }, { status: 401 });
   }
 
-  if (!canManageUsers(user)) {
+  if (!canManageWorkspace(ctx.role)) {
     return NextResponse.json(
       {
         error:
-          "Berechtigungsfehler: Nur Administratoren haben Zugriff auf die Benutzerverwaltung.",
+          "Berechtigungsfehler: Nur Administratoren haben Zugriff auf die Mitgliederverwaltung.",
       },
       { status: 403 }
     );
   }
 
-  const { searchParams } = new URL(request.url);
-  const profiles = await listAllProfiles(user, {
-    search: searchParams.get("search") || undefined,
-    role: (searchParams.get("role") as UserRole | "Alle") || "Alle",
-  });
-
-  return NextResponse.json({ users: profiles });
+  const members = await listOrganizationMembers(ctx);
+  return NextResponse.json({ members });
 }
 
 export async function PATCH(request: Request) {
-  const user = await getCurrentUser();
-  if (!user) {
+  const ctx = await getApiWorkspaceContext();
+  if (!ctx) {
     return NextResponse.json({ error: "Nicht authentifiziert." }, { status: 401 });
   }
 
-  if (!canManageUsers(user)) {
+  if (!canManageWorkspace(ctx.role)) {
     return NextResponse.json(
       {
         error:
-          "Berechtigungsfehler: Nur Administratoren dürfen Benutzerrollen oder den Aktivierungsstatus ändern.",
+          "Berechtigungsfehler: Nur Administratoren dürfen Rollen oder den Mitgliedsstatus ändern.",
       },
       { status: 403 }
     );
@@ -47,36 +44,31 @@ export async function PATCH(request: Request) {
 
   try {
     const body = await request.json();
-    const parsed = updateUserRoleSchema.safeParse(body);
+    const parsed = updateMemberRoleSchema.safeParse(body);
 
     if (!parsed.success) {
       return NextResponse.json(
         {
           error:
             parsed.error.issues[0]?.message ||
-            "Ungültige Daten für die Benutzeraktualisierung.",
+            "Ungültige Daten für die Mitgliederaktualisierung.",
         },
         { status: 400 }
       );
     }
 
-    const updated = await updateUserRoleOrStatus(user, parsed.data.userId, {
+    const updated = await updateOrganizationMember(ctx, parsed.data.memberId, {
       role: parsed.data.role,
-      is_active: parsed.data.is_active,
-      department: parsed.data.department,
-      job_title: parsed.data.job_title,
+      status: parsed.data.status,
     });
 
-    return NextResponse.json({ user: updated });
+    return NextResponse.json({ member: updated });
   } catch (err) {
     const message =
       err instanceof Error
         ? err.message
-        : "Fehler beim Aktualisieren des Benutzers.";
-    const status =
-      message.includes("Berechtigung") || message.includes("Sicherheitsrichtlinie")
-        ? 403
-        : 400;
+        : "Fehler beim Aktualisieren des Mitglieds.";
+    const status = message.includes("Berechtigung") ? 403 : 400;
     return NextResponse.json({ error: message }, { status });
   }
 }

@@ -1,7 +1,6 @@
 import React from "react";
-import { redirect } from "next/navigation";
 import { AppShell } from "@/components/layout/app-shell";
-import { getAuthSession } from "@/lib/auth";
+import { requireWorkspaceContext } from "@/lib/auth";
 import { listSupportAgents } from "@/lib/repository";
 
 export default async function WorkspaceLayout({
@@ -9,18 +8,15 @@ export default async function WorkspaceLayout({
 }: {
   children: React.ReactNode;
 }) {
-  const session = await getAuthSession();
-
-  if (!session.user) {
-    redirect("/login");
-  }
-
-  const agents = await listSupportAgents();
+  const ctx = await requireWorkspaceContext();
+  const agents = await listSupportAgents(ctx);
 
   return (
     <AppShell
-      user={session.user}
-      isDemoMode={session.isDemoMode}
+      profile={ctx.profile}
+      organization={ctx.organization}
+      memberships={ctx.memberships}
+      role={ctx.role}
       agents={agents}
     >
       {children}

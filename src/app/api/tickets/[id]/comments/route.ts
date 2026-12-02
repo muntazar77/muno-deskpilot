@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getCurrentUser } from "@/lib/auth";
+import { getApiWorkspaceContext } from "@/lib/auth";
 import { addTicketComment } from "@/lib/repository";
 import { createCommentSchema } from "@/lib/validations";
 
@@ -8,8 +8,8 @@ interface RouteParams {
 }
 
 export async function POST(request: Request, { params }: RouteParams) {
-  const user = await getCurrentUser();
-  if (!user) {
+  const ctx = await getApiWorkspaceContext();
+  if (!ctx) {
     return NextResponse.json({ error: "Nicht authentifiziert." }, { status: 401 });
   }
 
@@ -29,7 +29,7 @@ export async function POST(request: Request, { params }: RouteParams) {
       );
     }
 
-    const comment = await addTicketComment(user, id, parsed.data);
+    const comment = await addTicketComment(ctx, id, parsed.data);
     return NextResponse.json({ comment }, { status: 201 });
   } catch (err) {
     const message =

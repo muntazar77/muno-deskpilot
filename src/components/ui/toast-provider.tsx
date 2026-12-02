@@ -60,32 +60,30 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
           <div
             key={item.id}
             role="status"
-            className="pointer-events-auto flex items-start gap-3 rounded-lg border border-slate-200 bg-white p-3.5 shadow-lg transition-all dark:border-slate-700 dark:bg-slate-900"
+            className="pointer-events-auto flex items-start gap-3 rounded-lg border border-slate-200 bg-white p-3.5 shadow-lg"
           >
             {item.variant === "success" && (
               <CheckCircle2
                 aria-hidden="true"
-                className="mt-0.5 h-5 w-5 shrink-0 text-emerald-600 dark:text-emerald-400"
+                className="mt-0.5 h-5 w-5 shrink-0 text-emerald-600"
               />
             )}
             {item.variant === "error" && (
               <AlertCircle
                 aria-hidden="true"
-                className="mt-0.5 h-5 w-5 shrink-0 text-rose-600 dark:text-rose-400"
+                className="mt-0.5 h-5 w-5 shrink-0 text-rose-600"
               />
             )}
             {item.variant === "info" && (
               <Info
                 aria-hidden="true"
-                className="mt-0.5 h-5 w-5 shrink-0 text-blue-600 dark:text-blue-400"
+                className="mt-0.5 h-5 w-5 shrink-0 text-blue-600"
               />
             )}
             <div className="flex-1 text-sm">
-              <p className="font-semibold text-slate-900 dark:text-slate-100">
-                {item.title}
-              </p>
+              <p className="font-semibold text-slate-900">{item.title}</p>
               {item.description && (
-                <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-400">
+                <p className="mt-0.5 text-xs text-slate-600">
                   {item.description}
                 </p>
               )}
@@ -94,7 +92,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
               type="button"
               onClick={() => removeToast(item.id)}
               aria-label="Benachrichtigung schließen"
-              className="rounded-md p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+              className="rounded-md p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 cursor-pointer"
             >
               <X aria-hidden="true" className="h-4 w-4" />
             </button>

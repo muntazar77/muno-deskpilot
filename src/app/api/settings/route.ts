@@ -1,13 +1,11 @@
 import { NextResponse } from "next/server";
-import { getCurrentUser } from "@/lib/auth";
-import { resetDemoStore } from "@/lib/demo-store";
+import { getAuthContext } from "@/lib/auth";
 import { updateOwnUserProfile } from "@/lib/repository";
-import { isDemoModeEnabled } from "@/lib/supabase/server";
 import { updateProfileSchema } from "@/lib/validations";
 
 export async function PATCH(request: Request) {
-  const user = await getCurrentUser();
-  if (!user) {
+  const auth = await getAuthContext();
+  if (!auth.isSupabaseReady || !auth.userId) {
     return NextResponse.json({ error: "Nicht authentifiziert." }, { status: 401 });
   }
 
@@ -19,14 +17,13 @@ export async function PATCH(request: Request) {
       return NextResponse.json(
         {
           error:
-            parsed.error.issues[0]?.message ||
-            "Ungültige Profildaten.",
+            parsed.error.issues[0]?.message || "Ungültige Profildaten.",
         },
         { status: 400 }
       );
     }
 
-    const updated = await updateOwnUserProfile(user, parsed.data);
+    const updated = await updateOwnUserProfile(auth.userId, parsed.data);
     return NextResponse.json({ user: updated });
   } catch (err) {
     return NextResponse.json(
@@ -39,28 +36,4 @@ export async function PATCH(request: Request) {
       { status: 400 }
     );
   }
-}
-
-export async function POST(request: Request) {
-  const user = await getCurrentUser();
-  if (!user) {
-    return NextResponse.json({ error: "Nicht authentifiziert." }, { status: 401 });
-  }
-
-  const body = (await request.json().catch(() => ({}))) as { action?: string };
-  if (body.action === "reset_demo_data") {
-    if (!isDemoModeEnabled()) {
-      return NextResponse.json(
-        { error: "Zurücksetzen der Demo-Daten ist nur im Demo-Modus möglich." },
-        { status: 403 }
-      );
-    }
-    resetDemoStore();
-    return NextResponse.json({
-      success: true,
-      message: "Demo-Datenbestand wurde auf den Ausgangszustand zurückgesetzt.",
-    });
-  }
-
-  return NextResponse.json({ error: "Unbekannte Aktion." }, { status: 400 });
 }

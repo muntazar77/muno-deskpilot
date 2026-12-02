@@ -210,7 +210,7 @@ export function TicketsTableClient({
       }
       toast({
         title: `Ticket #${ticketToDelete.ticket_number} gelöscht`,
-        description: "Das Ticket wurde dauerhaft aus dem System entfernt.",
+        description: "Das Ticket wurde dauerhaft entfernt.",
         variant: "info",
       });
       setTicketToDelete(null);
@@ -235,15 +235,14 @@ export function TicketsTableClient({
 
   return (
     <div className="space-y-5">
-      {/* Header */}
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
+          <h1 className="text-2xl font-bold tracking-tight text-slate-900">
             Tickets
           </h1>
-          <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">
-            Zentrale Ticketverwaltung, SLA-Priorisierung und Zuweisung an
-            IT-Support-Spezialisten.
+          <p className="mt-1 text-xs text-slate-600">
+            Übersicht, Filterung und Zuweisung aller Support-Anfragen im
+            Arbeitsbereich.
           </p>
         </div>
 
@@ -255,7 +254,7 @@ export function TicketsTableClient({
       </div>
 
       {/* Filter & Search Bar */}
-      <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-2xs dark:border-slate-800 dark:bg-slate-900">
+      <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-[var(--md-shadow-xs)]">
         <div className="grid grid-cols-1 gap-3 md:grid-cols-12">
           <div className="relative md:col-span-4">
             <Search
@@ -270,8 +269,8 @@ export function TicketsTableClient({
                 setPage(1);
               }}
               aria-label="Tickets durchsuchen"
-              placeholder="Tickets suchen (#TK-1001, Betreff, Anfragender, Gerät)..."
-              className="w-full rounded-lg border border-slate-200 bg-slate-50 py-2 pl-9 pr-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+              placeholder="Tickets suchen (z. B. MD-1001, Betreff, Anfragender)..."
+              className="w-full rounded-lg border border-slate-200 bg-slate-50 py-2 pl-9 pr-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:bg-white focus:outline-none"
             />
           </div>
 
@@ -283,7 +282,7 @@ export function TicketsTableClient({
                 setStatusFilter(e.target.value as TicketStatus | "Alle");
                 setPage(1);
               }}
-              className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+              className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none"
             >
               <option value="Alle">Status: Alle</option>
               {TICKET_STATUSES.map((st) => (
@@ -302,7 +301,7 @@ export function TicketsTableClient({
                 setPriorityFilter(e.target.value as TicketPriority | "Alle");
                 setPage(1);
               }}
-              className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+              className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none"
             >
               <option value="Alle">Priorität: Alle</option>
               {TICKET_PRIORITIES.map((pr) => (
@@ -321,7 +320,7 @@ export function TicketsTableClient({
                 setCategoryFilter(e.target.value as TicketCategory | "Alle");
                 setPage(1);
               }}
-              className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+              className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none"
             >
               <option value="Alle">Kategorie: Alle</option>
               {TICKET_CATEGORIES.map((cat) => (
@@ -340,7 +339,7 @@ export function TicketsTableClient({
                 setAgentFilter(e.target.value);
                 setPage(1);
               }}
-              className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+              className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none"
             >
               <option value="Alle">Agent: Alle</option>
               <option value="unassigned">Nicht zugewiesen</option>
@@ -357,7 +356,7 @@ export function TicketsTableClient({
                 onClick={resetFilters}
                 title="Alle Filter zurücksetzen"
                 aria-label="Filter zurücksetzen"
-                className="shrink-0 rounded-lg border border-slate-200 p-2 text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:border-slate-700 dark:hover:bg-slate-800 cursor-pointer"
+                className="shrink-0 rounded-lg border border-slate-200 p-2 text-slate-500 hover:bg-slate-100 hover:text-slate-900 cursor-pointer"
               >
                 <RotateCcw aria-hidden="true" className="h-3.5 w-3.5" />
               </button>
@@ -366,31 +365,29 @@ export function TicketsTableClient({
         </div>
       </div>
 
-      {/* Screen-reader live status region for sort announcements per modern-web-guidance: sortable-table */}
       <div role="status" className="sr-status-live">
         {sortAnnouncement}
       </div>
 
       {/* Data Table */}
-      <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xs dark:border-slate-800 dark:bg-slate-900">
+      <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-[var(--md-shadow-xs)]">
         {paginatedItems.length === 0 ? (
           <div className="flex flex-col items-center justify-center px-6 py-16 text-center">
-            <div className="flex h-11 w-11 items-center justify-center rounded-full bg-slate-100 text-slate-500 dark:bg-slate-800">
+            <div className="flex h-11 w-11 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-500">
               <Filter aria-hidden="true" className="h-5 w-5" />
             </div>
-            <h2 className="mt-3 text-sm font-semibold text-slate-900 dark:text-white">
+            <h2 className="mt-3 text-sm font-semibold text-slate-900">
               Keine passenden Tickets gefunden
             </h2>
-            <p className="mt-1 max-w-md text-xs text-slate-500 dark:text-slate-400">
-              Für Ihre aktuellen Such- und Filterkriterien liegen keine Einträge
-              vor. Setzen Sie die Filter zurück oder erfassen Sie ein neues
-              Support-Ticket.
+            <p className="mt-1 max-w-md text-xs text-slate-500">
+              Für Ihre aktuellen Such- oder Filterkriterien liegen keine
+              Einträge vor.
             </p>
             {hasActiveFilters && (
               <button
                 type="button"
                 onClick={resetFilters}
-                className="mt-4 rounded-lg border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 cursor-pointer"
+                className="mt-4 rounded-lg border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
               >
                 Filter zurücksetzen
               </button>
@@ -401,14 +398,14 @@ export function TicketsTableClient({
             tabIndex={0}
             role="region"
             aria-labelledby="tickets-table-caption"
-            className="table-wrapper dp-scroller"
+            className="table-wrapper"
           >
-            <table className="dp-table dp-table-responsive text-left text-xs">
+            <table className="md-table md-table-responsive text-left text-xs">
               <caption id="tickets-table-caption" className="sr-only">
                 IT-Support-Tickets mit Sortierung nach Ticketnummer, Betreff,
                 Status, Priorität und Erstellungsdatum
               </caption>
-              <thead className="border-b border-slate-200 bg-slate-50/95 text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:border-slate-800 dark:bg-slate-800/90 dark:text-slate-400">
+              <thead className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
                 <tr>
                   <th
                     scope="col"
@@ -560,15 +557,15 @@ export function TicketsTableClient({
                 </tr>
               </thead>
 
-              <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+              <tbody className="divide-y divide-slate-200">
                 {paginatedItems.map((ticket) => (
                   <tr
                     key={ticket.id}
-                    className="group transition-colors hover:bg-slate-50/90 dark:hover:bg-slate-800/50"
+                    className="group transition-colors hover:bg-slate-50"
                   >
                     <th
                       scope="row"
-                      className="px-3.5 py-3 font-mono text-xs font-semibold text-blue-600 dark:text-blue-400"
+                      className="px-3.5 py-3 font-mono text-xs font-semibold text-blue-600"
                     >
                       <Link
                         href={`/tickets/${ticket.id}`}
@@ -581,11 +578,11 @@ export function TicketsTableClient({
                     <td className="max-w-xs px-3.5 py-3">
                       <Link
                         href={`/tickets/${ticket.id}`}
-                        className="block font-semibold text-slate-900 group-hover:text-blue-600 dark:text-slate-100 dark:group-hover:text-blue-400"
+                        className="block font-semibold text-slate-900 group-hover:text-blue-600"
                       >
                         <span className="line-clamp-1">{ticket.title}</span>
                       </Link>
-                      <div className="mt-0.5 flex items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+                      <div className="mt-0.5 flex items-center gap-2 text-[11px] text-slate-500">
                         {ticket.affected_device && (
                           <span className="truncate font-mono">
                             {ticket.affected_device}
@@ -604,10 +601,10 @@ export function TicketsTableClient({
                     </td>
 
                     <td className="px-3.5 py-3">
-                      <p className="font-medium text-slate-900 dark:text-slate-100">
+                      <p className="font-medium text-slate-900">
                         {ticket.requester.full_name}
                       </p>
-                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      <p className="text-[11px] text-slate-500">
                         {ticket.requester.department}
                       </p>
                     </td>
@@ -627,10 +624,10 @@ export function TicketsTableClient({
                     <td className="px-3.5 py-3">
                       {ticket.assigned_agent ? (
                         <div className="flex items-center gap-2">
-                          <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-slate-200 text-[10px] font-bold text-slate-700 dark:bg-slate-700 dark:text-slate-200">
+                          <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-slate-200 text-[10px] font-bold text-slate-700">
                             {ticket.assigned_agent.avatar_initials}
                           </span>
-                          <span className="text-slate-700 dark:text-slate-300">
+                          <span className="text-slate-700">
                             {ticket.assigned_agent.full_name}
                           </span>
                         </div>
@@ -641,7 +638,7 @@ export function TicketsTableClient({
                       )}
                     </td>
 
-                    <td className="px-3.5 py-3 whitespace-nowrap text-slate-500 dark:text-slate-400">
+                    <td className="px-3.5 py-3 whitespace-nowrap text-slate-500">
                       <time
                         dateTime={ticket.created_at}
                         title={formatGermanDateTime(ticket.created_at)}
@@ -657,7 +654,7 @@ export function TicketsTableClient({
                           onClick={() => setTicketToDelete(ticket)}
                           aria-label={`Ticket #${ticket.ticket_number} löschen`}
                           title="Ticket löschen"
-                          className="rounded-md p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/50 dark:hover:text-rose-400 cursor-pointer"
+                          className="rounded-md p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
                         >
                           <Trash2 aria-hidden="true" className="h-3.5 w-3.5" />
                         </button>
@@ -670,26 +667,17 @@ export function TicketsTableClient({
           </div>
         )}
 
-        {/* Pagination Footer */}
-        <div className="flex flex-col items-center justify-between gap-3 border-t border-slate-200 px-4 py-3 text-xs sm:flex-row dark:border-slate-800">
-          <div className="text-slate-500 dark:text-slate-400">
+        {/* Pagination */}
+        <div className="flex flex-col items-center justify-between gap-3 border-t border-slate-200 px-4 py-3 text-xs sm:flex-row">
+          <div className="text-slate-500">
             Zeige{" "}
-            <strong className="text-slate-900 dark:text-white">
-              {paginatedItems.length}
-            </strong>{" "}
-            von{" "}
-            <strong className="text-slate-900 dark:text-white">
-              {totalCount}
-            </strong>{" "}
-            Tickets
+            <strong className="text-slate-900">{paginatedItems.length}</strong>{" "}
+            von <strong className="text-slate-900">{totalCount}</strong> Tickets
           </div>
 
           <div className="flex items-center gap-3">
             <div className="flex items-center gap-1.5">
-              <label
-                htmlFor="page-size-select"
-                className="text-slate-500 dark:text-slate-400"
-              >
+              <label htmlFor="page-size-select" className="text-slate-500">
                 Zeilen pro Seite:
               </label>
               <select
@@ -699,7 +687,7 @@ export function TicketsTableClient({
                   setPageSize(Number(e.target.value));
                   setPage(1);
                 }}
-                className="rounded-md border border-slate-200 bg-white px-2 py-1 text-xs font-medium text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                className="rounded-md border border-slate-200 bg-white px-2 py-1 text-xs font-medium text-slate-700"
               >
                 <option value={5}>5</option>
                 <option value={10}>10</option>
@@ -713,11 +701,11 @@ export function TicketsTableClient({
                 disabled={currentPage <= 1}
                 onClick={() => setPage((p) => Math.max(1, p - 1))}
                 aria-label="Vorherige Seite"
-                className="rounded-md border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-100 disabled:opacity-40 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800 cursor-pointer"
+                className="rounded-md border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-100 disabled:opacity-40 cursor-pointer"
               >
                 <ChevronLeft aria-hidden="true" className="h-4 w-4" />
               </button>
-              <span className="px-2 font-medium text-slate-700 dark:text-slate-300">
+              <span className="px-2 font-medium text-slate-700">
                 Seite {currentPage} von {totalPages}
               </span>
               <button
@@ -725,7 +713,7 @@ export function TicketsTableClient({
                 disabled={currentPage >= totalPages}
                 onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
                 aria-label="Nächste Seite"
-                className="rounded-md border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-100 disabled:opacity-40 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800 cursor-pointer"
+                className="rounded-md border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-100 disabled:opacity-40 cursor-pointer"
               >
                 <ChevronRight aria-hidden="true" className="h-4 w-4" />
               </button>
@@ -734,7 +722,7 @@ export function TicketsTableClient({
         </div>
       </div>
 
-      {/* Destructive Confirmation Dialog following modern-web-guidance: dialog (autofocus on safe Cancel action) */}
+      {/* Delete Confirmation */}
       <ModalDialog
         open={Boolean(ticketToDelete)}
         onClose={() => setTicketToDelete(null)}
@@ -743,28 +731,26 @@ export function TicketsTableClient({
             ? `Ticket #${ticketToDelete.ticket_number} unwiderruflich löschen?`
             : "Ticket löschen?"
         }
-        description="Diese Aktion entfernt das Ticket inklusive Konversationsverlauf, internen Notizen und Aktivitätsprotokoll dauerhaft."
+        description="Diese Aktion entfernt das Ticket inklusive Konversation und Aktivitätsverlauf dauerhaft."
         maxWidthClass="max-w-md"
       >
         {ticketToDelete && (
           <div className="space-y-4">
-            <div className="rounded-lg border border-rose-200 bg-rose-50/70 p-3 text-xs text-rose-900 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-200">
+            <div className="rounded-lg border border-rose-200 bg-rose-50 p-3 text-xs text-rose-900">
               <p className="font-semibold">
                 #{ticketToDelete.ticket_number}: {ticketToDelete.title}
               </p>
               <p className="mt-0.5 text-[11px] opacity-85">
-                Anfragender: {ticketToDelete.requester.full_name} (
-                {ticketToDelete.requester.department})
+                Anfragender: {ticketToDelete.requester.full_name}
               </p>
             </div>
 
             <div className="flex items-center justify-end gap-2.5">
-              {/* MANDATORY per modern-web-guidance: dialog -> autofocus on safe action in destructive confirmation */}
               <button
                 type="button"
                 autoFocus
                 onClick={() => setTicketToDelete(null)}
-                className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 cursor-pointer"
+                className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
               >
                 Abbrechen
               </button>

@@ -8,6 +8,25 @@ import {
 } from "@/types/domain";
 
 // ==============================================================================
+// 0. File Attachment Security Constants
+// ==============================================================================
+export const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024; // 10 MB
+
+export const ALLOWED_ATTACHMENT_MIME_TYPES = [
+  "image/png",
+  "image/jpeg",
+  "image/webp",
+  "application/pdf",
+  "text/plain",
+  "text/csv",
+  "application/json",
+] as const;
+
+export function isAllowedAttachmentMimeType(mime: string): boolean {
+  return (ALLOWED_ATTACHMENT_MIME_TYPES as readonly string[]).includes(mime);
+}
+
+// ==============================================================================
 // 1. Auth Validation Schemas
 // ==============================================================================
 export const loginSchema = z.object({
@@ -23,25 +42,35 @@ export const loginSchema = z.object({
 
 export type LoginFormValues = z.infer<typeof loginSchema>;
 
-export const registerSchema = z.object({
-  fullName: z
-    .string()
-    .trim()
-    .min(2, "Bitte geben Sie Ihren vollständigen Namen ein.")
-    .max(100, "Der Name darf maximal 100 Zeichen lang sein."),
-  email: z
-    .string()
-    .trim()
-    .email("Bitte geben Sie eine gültige E-Mail-Adresse ein."),
-  department: z
-    .string()
-    .trim()
-    .min(2, "Bitte geben Sie Ihre Abteilung an.")
-    .max(80, "Abteilungsname zu lang."),
-  password: z
-    .string()
-    .min(8, "Das Passwort muss mindestens 8 Zeichen umfassen."),
-});
+export const registerSchema = z
+  .object({
+    fullName: z
+      .string()
+      .trim()
+      .min(2, "Bitte geben Sie Ihren vollständigen Namen ein.")
+      .max(100, "Der Name darf maximal 100 Zeichen lang sein."),
+    email: z
+      .string()
+      .trim()
+      .email("Bitte geben Sie eine gültige geschäftliche E-Mail-Adresse ein."),
+    password: z
+      .string()
+      .min(8, "Das Passwort muss mindestens 8 Zeichen umfassen.")
+      .max(128, "Das Passwort darf maximal 128 Zeichen lang sein."),
+    confirmPassword: z
+      .string()
+      .min(8, "Bitte bestätigen Sie Ihr Passwort."),
+    acceptTerms: z.literal(true, {
+      errorMap: () => ({
+        message:
+          "Bitte bestätigen Sie die Nutzungsbedingungen und Datenschutzhinweise.",
+      }),
+    }),
+  })
+  .refine((data) => data.password === data.confirmPassword, {
+    message: "Die beiden Passwörter stimmen nicht überein.",
+    path: ["confirmPassword"],
+  });
 
 export type RegisterFormValues = z.infer<typeof registerSchema>;
 
@@ -54,16 +83,67 @@ export const forgotPasswordSchema = z.object({
 
 export type ForgotPasswordFormValues = z.infer<typeof forgotPasswordSchema>;
 
-export const resetPasswordSchema = z.object({
-  password: z
-    .string()
-    .min(8, "Das neue Passwort muss mindestens 8 Zeichen lang sein."),
-});
+export const resetPasswordSchema = z
+  .object({
+    password: z
+      .string()
+      .min(8, "Das neue Passwort muss mindestens 8 Zeichen lang sein.")
+      .max(128, "Das Passwort darf maximal 128 Zeichen lang sein."),
+    confirmPassword: z
+      .string()
+      .min(8, "Bitte bestätigen Sie das neue Passwort."),
+  })
+  .refine((data) => data.password === data.confirmPassword, {
+    message: "Die beiden Passwörter stimmen nicht überein.",
+    path: ["confirmPassword"],
+  });
 
 export type ResetPasswordFormValues = z.infer<typeof resetPasswordSchema>;
 
 // ==============================================================================
-// 2. Ticket Validation Schemas
+// 2. Organizations & Invitations Schemas
+// ==============================================================================
+export const createOrganizationSchema = z.object({
+  name: z
+    .string()
+    .trim()
+    .min(2, "Der Name des Arbeitsbereichs muss mindestens 2 Zeichen lang sein.")
+    .max(100, "Der Name darf maximal 100 Zeichen lang sein."),
+});
+
+export type CreateOrganizationInput = z.infer<typeof createOrganizationSchema>;
+
+export const updateOrganizationSchema = z.object({
+  name: z
+    .string()
+    .trim()
+    .min(2, "Der Organisationsname muss mindestens 2 Zeichen lang sein.")
+    .max(100, "Der Organisationsname ist zu lang."),
+  ticketPrefix: z
+    .string()
+    .trim()
+    .regex(/^[A-Z0-9]{2,5}$/, "Das Ticket-Präfix muss aus 2–5 Großbuchstaben/Ziffern bestehen.")
+    .optional(),
+});
+
+export const createInvitationSchema = z.object({
+  email: z
+    .string()
+    .trim()
+    .email("Bitte geben Sie eine gültige geschäftliche E-Mail-Adresse ein."),
+  role: z.enum(USER_ROLES),
+});
+
+export type CreateInvitationInput = z.infer<typeof createInvitationSchema>;
+
+export const updateMemberRoleSchema = z.object({
+  memberId: z.string().uuid("Ungültige Mitglieds-ID."),
+  role: z.enum(USER_ROLES).optional(),
+  status: z.enum(["active", "suspended"]).optional(),
+});
+
+// ==============================================================================
+// 3. Ticket Validation Schemas
 // ==============================================================================
 export const createTicketSchema = z.object({
   title: z
@@ -84,7 +164,6 @@ export const createTicketSchema = z.object({
     .max(120, "Gerätebezeichnung darf maximal 120 Zeichen lang sein.")
     .optional()
     .nullable(),
-  requester_id: z.string().uuid().optional(),
   assigned_agent_id: z.string().uuid().optional().nullable(),
 });
 
@@ -108,14 +187,14 @@ export const createCommentSchema = z.object({
     .trim()
     .min(2, "Bitte geben Sie eine Nachricht ein.")
     .max(4000, "Die Nachricht darf maximal 4000 Zeichen lang sein."),
-  is_internal: z.boolean().default(false),
+  visibility: z.enum(["public", "internal"]).default("public"),
   is_ai_assisted: z.boolean().default(false),
 });
 
 export type CreateCommentInput = z.infer<typeof createCommentSchema>;
 
 // ==============================================================================
-// 3. Knowledge Base Validation Schemas
+// 4. Knowledge Base & Profile Validation Schemas
 // ==============================================================================
 export const knowledgeArticleSchema = z.object({
   title: z
@@ -140,17 +219,6 @@ export const knowledgeArticleSchema = z.object({
 
 export type KnowledgeArticleInput = z.infer<typeof knowledgeArticleSchema>;
 
-// ==============================================================================
-// 4. User Management & Settings Schemas
-// ==============================================================================
-export const updateUserRoleSchema = z.object({
-  userId: z.string().uuid("Ungültige Benutzer-ID."),
-  role: z.enum(USER_ROLES).optional(),
-  is_active: z.boolean().optional(),
-  department: z.string().trim().min(2).max(80).optional(),
-  job_title: z.string().trim().min(2).max(80).optional(),
-});
-
 export const updateProfileSchema = z.object({
   full_name: z.string().trim().min(2, "Name zu kurz.").max(100),
   department: z.string().trim().min(2, "Abteilung zu kurz.").max(80),
@@ -173,17 +241,22 @@ export const aiActionRequestSchema = z.object({
     "workspace_query",
   ]),
   ticketId: z.string().uuid().optional(),
-  customQuery: z.string().trim().min(5).max(3000).optional(),
+  customQuery: z
+    .string()
+    .trim()
+    .min(5, "Bitte beschreiben Sie das Problem mit mindestens 5 Zeichen.")
+    .max(3000, "Die Eingabe darf maximal 3000 Zeichen umfassen.")
+    .optional(),
   ticketContext: z
     .object({
-      ticket_number: z.string().optional(),
-      title: z.string(),
-      description: z.string(),
-      category: z.string().optional(),
-      priority: z.string().optional(),
-      status: z.string().optional(),
-      requester_name: z.string().optional(),
-      affected_device: z.string().nullable().optional(),
+      ticket_number: z.string().max(40).optional(),
+      title: z.string().max(200),
+      description: z.string().max(5000),
+      category: z.string().max(60).optional(),
+      priority: z.string().max(40).optional(),
+      status: z.string().max(40).optional(),
+      requester_name: z.string().max(120).optional(),
+      affected_device: z.string().max(150).nullable().optional(),
     })
     .optional(),
 });

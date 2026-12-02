@@ -1,15 +1,16 @@
 import { NextResponse } from "next/server";
-import { runSupportAIAnalysis } from "@/lib/ai-service";
-import { canUseAITools, getCurrentUser } from "@/lib/auth";
+import { AINotConfiguredError, runSupportAIAnalysis } from "@/lib/ai-service";
+import { canUseAITools, getApiWorkspaceContext } from "@/lib/auth";
+import { checkRateLimit, rateLimitResponse } from "@/lib/rate-limit";
 import { aiActionRequestSchema } from "@/lib/validations";
 
 export async function POST(request: Request) {
-  const user = await getCurrentUser();
-  if (!user) {
+  const ctx = await getApiWorkspaceContext();
+  if (!ctx) {
     return NextResponse.json({ error: "Nicht authentifiziert." }, { status: 401 });
   }
 
-  if (!canUseAITools(user)) {
+  if (!canUseAITools(ctx.role)) {
     return NextResponse.json(
       {
         error:
@@ -17,6 +18,11 @@ export async function POST(request: Request) {
       },
       { status: 403 }
     );
+  }
+
+  const rl = checkRateLimit(`ai:assist:${ctx.userId}`, 15, 60_000);
+  if (!rl.allowed) {
+    return rateLimitResponse(rl.resetAtMs);
   }
 
   try {
@@ -34,9 +40,19 @@ export async function POST(request: Request) {
       );
     }
 
-    const analysis = await runSupportAIAnalysis(parsed.data);
+    const analysis = await runSupportAIAnalysis(ctx, parsed.data);
     return NextResponse.json({ analysis });
   } catch (err) {
+    if (err instanceof AINotConfiguredError) {
+      return NextResponse.json(
+        {
+          code: "AI_NOT_CONFIGURED",
+          error: err.message,
+        },
+        { status: 503 }
+      );
+    }
+
     return NextResponse.json(
       {
         error:

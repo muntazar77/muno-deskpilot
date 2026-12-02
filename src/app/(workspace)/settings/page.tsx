@@ -1,17 +1,21 @@
 import React from "react";
 import { SettingsClient } from "@/components/settings/settings-client";
 import { getConfiguredGeminiModel, isGeminiConfigured } from "@/lib/ai-service";
-import { getAuthSession, requireAuth } from "@/lib/auth";
+import { requireWorkspaceContext } from "@/lib/auth";
+import { listOrganizationMembers } from "@/lib/repository";
+import { isSupabaseConfigured } from "@/lib/supabase/server";
 
 export default async function SettingsPage() {
-  const user = await requireAuth();
-  const session = await getAuthSession();
+  const ctx = await requireWorkspaceContext();
+  const members = await listOrganizationMembers(ctx);
 
   return (
     <SettingsClient
-      user={user}
-      isDemoMode={session.isDemoMode}
-      isSupabaseReady={session.isSupabaseReady}
+      profile={ctx.profile}
+      organization={ctx.organization}
+      role={ctx.role}
+      memberCount={members.length}
+      isSupabaseReady={isSupabaseConfigured()}
       isGeminiLive={isGeminiConfigured()}
       geminiModel={getConfiguredGeminiModel()}
     />

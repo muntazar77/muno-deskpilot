@@ -66,7 +66,7 @@ export function CreateTicketDialog({
 
       toast({
         title: `Ticket #${data.ticket.ticket_number} erstellt`,
-        description: `„${data.ticket.title}“ wurde erfolgreich im Service Desk erfasst.`,
+        description: `„${data.ticket.title}“ wurde im Service Desk erfasst.`,
         variant: "success",
       });
       reset();
@@ -102,14 +102,14 @@ export function CreateTicketDialog({
         open={open}
         onClose={() => setOpen(false)}
         title="Neues IT-Support-Ticket erfassen"
-        description="Beschreiben Sie die technische Störung oder Service-Anfrage möglichst präzise. Unsere SLA-Fristen berechnen sich automatisch nach der Priorität."
+        description="Beschreiben Sie das technische Problem möglichst präzise, damit der IT-Support schnell helfen kann."
         maxWidthClass="max-w-xl"
       >
         <form onSubmit={handleSubmit(onSubmit)} className="space-y-4" noValidate>
           <div>
             <label
               htmlFor="ticket-title"
-              className="block text-xs font-semibold text-slate-700 dark:text-slate-300"
+              className="block text-xs font-semibold text-slate-700"
             >
               Betreff der Störung / Anfrage *
             </label>
@@ -117,12 +117,12 @@ export function CreateTicketDialog({
               id="ticket-title"
               type="text"
               autoFocus
-              placeholder="z. B. Outlook startet nicht nach Windows 11 Update"
+              placeholder="z. B. Outlook startet nicht nach Windows-Update"
               {...register("title")}
-              className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+              className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none"
             />
             {errors.title && (
-              <p role="alert" className="mt-1 text-xs text-rose-600 dark:text-rose-400">
+              <p role="alert" className="mt-1 text-xs text-rose-600">
                 {errors.title.message}
               </p>
             )}
@@ -132,14 +132,14 @@ export function CreateTicketDialog({
             <div>
               <label
                 htmlFor="ticket-category"
-                className="block text-xs font-semibold text-slate-700 dark:text-slate-300"
+                className="block text-xs font-semibold text-slate-700"
               >
                 Kategorie *
               </label>
               <select
                 id="ticket-category"
                 {...register("category")}
-                className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
               >
                 {TICKET_CATEGORIES.map((cat) => (
                   <option key={cat} value={cat}>
@@ -152,14 +152,14 @@ export function CreateTicketDialog({
             <div>
               <label
                 htmlFor="ticket-priority"
-                className="block text-xs font-semibold text-slate-700 dark:text-slate-300"
+                className="block text-xs font-semibold text-slate-700"
               >
-                Dringlichkeit / Priorität *
+                Priorität *
               </label>
               <select
                 id="ticket-priority"
                 {...register("priority")}
-                className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
               >
                 {TICKET_PRIORITIES.map((prio) => (
                   <option key={prio} value={prio}>
@@ -174,16 +174,16 @@ export function CreateTicketDialog({
             <div>
               <label
                 htmlFor="ticket-device"
-                className="block text-xs font-semibold text-slate-700 dark:text-slate-300"
+                className="block text-xs font-semibold text-slate-700"
               >
-                Betroffenes Gerät / Inventarname (optional)
+                Betroffenes Gerät / System (optional)
               </label>
               <input
                 id="ticket-device"
                 type="text"
-                placeholder="z. B. NB-MUC-0142 oder PRN-HAM-LOG01"
+                placeholder="z. B. NB-BUCH-012 oder PRN-LAGER-01"
                 {...register("affected_device")}
-                className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none"
               />
             </div>
 
@@ -191,16 +191,16 @@ export function CreateTicketDialog({
               <div>
                 <label
                   htmlFor="ticket-agent"
-                  className="block text-xs font-semibold text-slate-700 dark:text-slate-300"
+                  className="block text-xs font-semibold text-slate-700"
                 >
                   Zuständiger IT-Agent (optional)
                 </label>
                 <select
                   id="ticket-agent"
                   {...register("assigned_agent_id")}
-                  className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                  className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
                 >
-                  <option value="">Nicht zugewiesen (Eingangskorb)</option>
+                  <option value="">Nicht zugewiesen</option>
                   {agents.map((ag) => (
                     <option key={ag.id} value={ag.id}>
                       {ag.full_name} ({ag.department})
@@ -214,29 +214,29 @@ export function CreateTicketDialog({
           <div>
             <label
               htmlFor="ticket-description"
-              className="block text-xs font-semibold text-slate-700 dark:text-slate-300"
+              className="block text-xs font-semibold text-slate-700"
             >
-              Detaillierte Fehlerbeschreibung *
+              Fehlerbeschreibung *
             </label>
             <textarea
               id="ticket-description"
               rows={4}
-              placeholder="Welche Fehlermeldung erscheint? Seit wann tritt das Problem auf? Was wurde bereits getestet?"
+              placeholder="Welche Fehlermeldung erscheint? Seit wann tritt das Problem auf?"
               {...register("description")}
-              className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+              className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none"
             />
             {errors.description && (
-              <p role="alert" className="mt-1 text-xs text-rose-600 dark:text-rose-400">
+              <p role="alert" className="mt-1 text-xs text-rose-600">
                 {errors.description.message}
               </p>
             )}
           </div>
 
-          <div className="flex items-center justify-end gap-2.5 border-t border-slate-200 pt-4 dark:border-slate-800">
+          <div className="flex items-center justify-end gap-2.5 border-t border-slate-200 pt-4">
             <button
               type="button"
               onClick={() => setOpen(false)}
-              className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+              className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
             >
               Abbrechen
             </button>
@@ -248,7 +248,7 @@ export function CreateTicketDialog({
               {submitting && (
                 <Loader2 aria-hidden="true" className="h-3.5 w-3.5 animate-spin" />
               )}
-              <span>Ticket jetzt erstellen</span>
+              <span>Ticket erstellen</span>
             </button>
           </div>
         </form>

@@ -3,16 +3,12 @@ import {
   canAccessTicket,
   canDeleteTicket,
   canManageKnowledgeBase,
-  canManageUsers,
+  canManageWorkspace,
   canStaffManageTickets,
   canViewInternalNotes,
+  WorkspaceContext,
 } from "@/lib/auth";
-import { readDemoStore, writeDemoStore } from "@/lib/demo-store";
-import {
-  createSupabaseServerClient,
-  isDemoModeEnabled,
-  isSupabaseConfigured,
-} from "@/lib/supabase/server";
+import { createSupabaseServerClient } from "@/lib/supabase/server";
 import {
   CreateCommentInput,
   CreateTicketInput,
@@ -20,12 +16,17 @@ import {
   UpdateTicketInput,
 } from "@/lib/validations";
 import {
+  ActivityActionType,
   DashboardMetrics,
+  InvitationRecord,
   KnowledgeArticle,
+  MemberWithProfile,
+  Organization,
   TICKET_CATEGORIES,
   TICKET_PRIORITIES,
   TICKET_STATUSES,
   TicketActivity,
+  TicketAttachment,
   TicketCategory,
   TicketComment,
   TicketDetailBundle,
@@ -80,8 +81,7 @@ function computeSlaDueAt(priority: TicketPriority): string {
     Mittel: 24,
     Niedrig: 72,
   };
-  const d = new Date(Date.now() + hoursMap[priority] * 3600 * 1000);
-  return d.toISOString();
+  return new Date(Date.now() + hoursMap[priority] * 3600 * 1000).toISOString();
 }
 
 function slugifyGerman(text: string): string {
@@ -95,127 +95,143 @@ function slugifyGerman(text: string): string {
     .replace(/(^-|-$)/g, "");
 }
 
-function getFallbackProfile(id: string): UserProfile {
+function getDeletedUserFallback(id: string | null): UserProfile {
   return {
-    id,
-    email: "unbekannt@deskpilot.de",
-    full_name: "Unbekannter Benutzer",
-    role: "employee",
-    department: "Allgemein",
-    job_title: "Mitarbeiter",
+    id: id || "00000000-0000-0000-0000-000000000000",
+    email: "geloescht@monodesk.local",
+    full_name: "Ehemaliger Benutzer",
+    department: "Nicht zugeordnet",
+    job_title: "Konto entfernt",
     phone: null,
-    location: "München",
-    avatar_initials: "UB",
-    is_active: true,
+    location: null,
+    avatar_initials: "EB",
     created_at: new Date().toISOString(),
     updated_at: new Date().toISOString(),
   };
 }
 
-// ==============================================================================
-// Internal State Loader (Supabase or Persistent Demo Store)
-// ==============================================================================
-async function loadWorkspaceRecords() {
-  if (!isDemoModeEnabled() && isSupabaseConfigured()) {
-    const supabase = await createSupabaseServerClient();
-    const [
-      { data: profiles },
-      { data: tickets },
-      { data: comments },
-      { data: activities },
-      { data: attachments },
-      { data: articles },
-    ] = await Promise.all([
-      supabase.from("profiles").select("*"),
-      supabase.from("tickets").select("*"),
-      supabase.from("ticket_comments").select("*"),
-      supabase.from("ticket_activity").select("*"),
-      supabase.from("ticket_attachments").select("*"),
-      supabase.from("knowledge_articles").select("*"),
-    ]);
+async function loadOrgProfileMap(
+  organizationId: string
+): Promise<Map<string, UserProfile>> {
+  const supabase = await createSupabaseServerClient();
+  const { data: members } = await supabase
+    .from("organization_members")
+    .select("user_id, profile:profiles(*)")
+    .eq("organization_id", organizationId);
 
-    const profileList = (profiles ?? []) as UserProfile[];
-    const profileMap = new Map(profileList.map((p) => [p.id, p]));
-
-    return {
-      profiles: profileList,
-      tickets: (tickets ?? []) as TicketRecord[],
-      comments: (comments ?? []) as Omit<TicketComment, "author">[],
-      activities: (activities ?? []) as Omit<TicketActivity, "actor">[],
-      attachments: ((attachments ?? []) as Array<Record<string, unknown>>).map((a) => ({
-        id: String(a.id),
-        ticket_id: String(a.ticket_id),
-        uploaded_by: a.uploaded_by ? String(a.uploaded_by) : null,
-        uploader_name: String(
-          (a.uploaded_by && profileMap.get(String(a.uploaded_by))?.full_name) ||
-            "Mitarbeiter"
-        ),
-        file_name: String(a.file_name),
-        file_size_bytes: Number(a.file_size_bytes ?? 0),
-        mime_type: String(a.mime_type ?? "application/octet-stream"),
-        storage_path: String(a.storage_path ?? ""),
-        created_at: String(a.created_at),
-      })),
-      articles: ((articles ?? []) as Array<Record<string, unknown>>).map((art) => ({
-        id: String(art.id),
-        slug: String(art.slug),
-        title: String(art.title),
-        excerpt: String(art.excerpt),
-        content: String(art.content),
-        category: (art.category as TicketCategory) ?? "Sonstiges",
-        tags: Array.isArray(art.tags) ? (art.tags as string[]) : [],
-        status: (art.status as "Draft" | "Published") ?? "Published",
-        author_id: art.author_id ? String(art.author_id) : null,
-        author_name: String(
-          (art.author_id && profileMap.get(String(art.author_id))?.full_name) ||
-            "IT-Redaktion"
-        ),
-        helpful_count: Number(art.helpful_count ?? 0),
-        view_count: Number(art.view_count ?? 0),
-        created_at: String(art.created_at),
-        updated_at: String(art.updated_at),
-      })),
-    };
+  const map = new Map<string, UserProfile>();
+  for (const row of (members ?? []) as Array<Record<string, unknown>>) {
+    const profile = row.profile as UserProfile | null;
+    if (profile && profile.id) {
+      map.set(profile.id, profile);
+    }
   }
-
-  return readDemoStore();
+  return map;
 }
 
 function hydrateTicket(
   ticket: TicketRecord,
   profileMap: Map<string, UserProfile>,
-  comments: Omit<TicketComment, "author">[],
-  includeInternalCount: boolean
+  commentCountMap: Map<string, number>
 ): TicketWithRelations {
-  const requester =
-    profileMap.get(ticket.requester_id) ?? getFallbackProfile(ticket.requester_id);
+  const requester = ticket.requester_id
+    ? (profileMap.get(ticket.requester_id) ?? getDeletedUserFallback(ticket.requester_id))
+    : getDeletedUserFallback(null);
   const assigned_agent = ticket.assigned_agent_id
     ? (profileMap.get(ticket.assigned_agent_id) ?? null)
     : null;
-  const comment_count = comments.filter(
-    (c) => c.ticket_id === ticket.id && (includeInternalCount || !c.is_internal)
-  ).length;
 
   return {
     ...ticket,
     requester,
     assigned_agent,
-    comment_count,
+    comment_count: commentCountMap.get(ticket.id) ?? 0,
   };
 }
 
 // ==============================================================================
-// 1. Dashboard Metrics
+// 1. Dashboard Metrics (100% PostgreSQL Derived)
 // ==============================================================================
-export async function getDashboardMetrics(user: UserProfile): Promise<DashboardMetrics> {
-  const state = await loadWorkspaceRecords();
-  const profileMap = new Map(state.profiles.map((p) => [p.id, p]));
-  const includeInternal = canViewInternalNotes(user);
+export async function getDashboardMetrics(
+  ctx: WorkspaceContext
+): Promise<DashboardMetrics> {
+  const supabase = await createSupabaseServerClient();
+  const orgId = ctx.organization.id;
+  const includeInternal = canViewInternalNotes(ctx.role);
 
-  const visibleTickets = state.tickets.filter((t) => canAccessTicket(user, t));
-  const hydratedTickets = visibleTickets
-    .map((t) => hydrateTicket(t, profileMap, state.comments, includeInternal))
-    .sort((a, b) => new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime());
+  let ticketQuery = supabase
+    .from("tickets")
+    .select("*")
+    .eq("organization_id", orgId)
+    .order("updated_at", { ascending: false });
+
+  if (!canStaffManageTickets(ctx.role)) {
+    ticketQuery = ticketQuery.eq("requester_id", ctx.userId);
+  }
+
+  const [{ data: ticketRows }, profileMap] = await Promise.all([
+    ticketQuery,
+    loadOrgProfileMap(orgId),
+  ]);
+
+  const tickets = (ticketRows ?? []) as TicketRecord[];
+  const visibleTicketIds = tickets.map((t) => t.id);
+
+  const commentCountMap = new Map<string, number>();
+  let recentActivities: TicketActivity[] = [];
+
+  if (visibleTicketIds.length > 0) {
+    let commentQuery = supabase
+      .from("ticket_comments")
+      .select("ticket_id")
+      .eq("organization_id", orgId)
+      .in("ticket_id", visibleTicketIds);
+
+    if (!includeInternal) {
+      commentQuery = commentQuery.eq("visibility", "public");
+    }
+
+    let activityQuery = supabase
+      .from("ticket_activity")
+      .select("*")
+      .eq("organization_id", orgId)
+      .in("ticket_id", visibleTicketIds)
+      .order("created_at", { ascending: false })
+      .limit(8);
+
+    if (!includeInternal) {
+      activityQuery = activityQuery.neq("action_type", "internal_note_added");
+    }
+
+    const [{ data: commentRows }, { data: activityRows }] = await Promise.all([
+      commentQuery,
+      activityQuery,
+    ]);
+
+    for (const c of (commentRows ?? []) as Array<{ ticket_id: string }>) {
+      commentCountMap.set(c.ticket_id, (commentCountMap.get(c.ticket_id) ?? 0) + 1);
+    }
+
+    const ticketNumMap = new Map(tickets.map((t) => [t.id, t.ticket_number]));
+    recentActivities = ((activityRows ?? []) as Array<Record<string, unknown>>).map(
+      (act) => ({
+        id: String(act.id),
+        organization_id: String(act.organization_id),
+        ticket_id: String(act.ticket_id),
+        ticket_number: ticketNumMap.get(String(act.ticket_id)),
+        actor_id: act.actor_id ? String(act.actor_id) : null,
+        actor: act.actor_id ? (profileMap.get(String(act.actor_id)) ?? null) : null,
+        action_type: act.action_type as ActivityActionType,
+        summary: String(act.summary),
+        metadata: (act.metadata as Record<string, string | number | boolean | null>) ?? {},
+        created_at: String(act.created_at),
+      })
+    );
+  }
+
+  const hydratedTickets = tickets.map((t) =>
+    hydrateTicket(t, profileMap, commentCountMap)
+  );
 
   const totalTickets = hydratedTickets.length;
   const countByStatus = (s: TicketStatus) =>
@@ -239,34 +255,16 @@ export async function getDashboardMetrics(user: UserProfile): Promise<DashboardM
     (t) => !t.assigned_agent_id && t.status !== "Geschlossen"
   ).length;
 
-  // Compute average resolution hours from resolved tickets
   const resolvedList = hydratedTickets.filter((t) => t.resolved_at);
-  let avgResolutionHours = 3.4;
+  let avgResolutionHours: number | null = null;
   if (resolvedList.length > 0) {
     const sumHours = resolvedList.reduce((acc, t) => {
       const createdMs = new Date(t.created_at).getTime();
       const resolvedMs = new Date(t.resolved_at!).getTime();
-      const hours = Math.max(0.25, (resolvedMs - createdMs) / (1000 * 3600));
-      return acc + hours;
+      return acc + Math.max(0.1, (resolvedMs - createdMs) / (1000 * 3600));
     }, 0);
     avgResolutionHours = Number((sumHours / resolvedList.length).toFixed(1));
   }
-
-  // SLA compliance calculation
-  const slaEvaluated = hydratedTickets.filter((t) => t.sla_due_at);
-  let slaCompliant = 0;
-  const nowMs = Date.now();
-  for (const t of slaEvaluated) {
-    const dueMs = new Date(t.sla_due_at!).getTime();
-    const compareMs = t.resolved_at ? new Date(t.resolved_at).getTime() : nowMs;
-    if (compareMs <= dueMs || t.status === "Gelöst" || t.status === "Geschlossen") {
-      slaCompliant += 1;
-    }
-  }
-  const slaCompliancePercent =
-    slaEvaluated.length > 0
-      ? Math.round((slaCompliant / slaEvaluated.length) * 100)
-      : 96;
 
   const byStatus = TICKET_STATUSES.map((status) => {
     const count = countByStatus(status);
@@ -286,23 +284,6 @@ export async function getDashboardMetrics(user: UserProfile): Promise<DashboardM
     count: hydratedTickets.filter((t) => t.priority === priority).length,
   }));
 
-  const visibleTicketIds = new Set(visibleTickets.map((t) => t.id));
-  const ticketNumMap = new Map(visibleTickets.map((t) => [t.id, t.ticket_number]));
-
-  const recentActivities: TicketActivity[] = state.activities
-    .filter((act) => {
-      if (!visibleTicketIds.has(act.ticket_id)) return false;
-      if (!includeInternal && act.action_type === "internal_note_added") return false;
-      return true;
-    })
-    .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
-    .slice(0, 8)
-    .map((act) => ({
-      ...act,
-      ticket_number: act.ticket_number ?? ticketNumMap.get(act.ticket_id),
-      actor: act.actor_id ? (profileMap.get(act.actor_id) ?? null) : null,
-    }));
-
   return {
     totalTickets,
     newTickets,
@@ -314,7 +295,6 @@ export async function getDashboardMetrics(user: UserProfile): Promise<DashboardM
     criticalAndHighCount,
     unassignedCount,
     avgResolutionHours,
-    slaCompliancePercent,
     byStatus,
     byCategory,
     byPriority,
@@ -324,32 +304,64 @@ export async function getDashboardMetrics(user: UserProfile): Promise<DashboardM
 }
 
 // ==============================================================================
-// 2. Tickets Query & CRUD
+// 2. Tickets Query & CRUD (Organization-Isolated)
 // ==============================================================================
 export async function listTickets(
-  user: UserProfile,
+  ctx: WorkspaceContext,
   filters: TicketFilterParams = {}
 ): Promise<PaginatedTicketsResult> {
-  const state = await loadWorkspaceRecords();
-  const profileMap = new Map(state.profiles.map((p) => [p.id, p]));
-  const includeInternal = canViewInternalNotes(user);
+  const supabase = await createSupabaseServerClient();
+  const orgId = ctx.organization.id;
+  const includeInternal = canViewInternalNotes(ctx.role);
 
-  let results = state.tickets
-    .filter((t) => canAccessTicket(user, t))
-    .map((t) => hydrateTicket(t, profileMap, state.comments, includeInternal));
+  let query = supabase
+    .from("tickets")
+    .select("*")
+    .eq("organization_id", orgId);
+
+  if (!canStaffManageTickets(ctx.role)) {
+    query = query.eq("requester_id", ctx.userId);
+  }
+
+  const [{ data: ticketRows }, profileMap] = await Promise.all([
+    query,
+    loadOrgProfileMap(orgId),
+  ]);
+
+  const tickets = (ticketRows ?? []) as TicketRecord[];
+  const commentCountMap = new Map<string, number>();
+
+  if (tickets.length > 0) {
+    let commentQuery = supabase
+      .from("ticket_comments")
+      .select("ticket_id")
+      .eq("organization_id", orgId)
+      .in(
+        "ticket_id",
+        tickets.map((t) => t.id)
+      );
+
+    if (!includeInternal) {
+      commentQuery = commentQuery.eq("visibility", "public");
+    }
+
+    const { data: commentRows } = await commentQuery;
+    for (const c of (commentRows ?? []) as Array<{ ticket_id: string }>) {
+      commentCountMap.set(c.ticket_id, (commentCountMap.get(c.ticket_id) ?? 0) + 1);
+    }
+  }
+
+  let results = tickets.map((t) => hydrateTicket(t, profileMap, commentCountMap));
 
   if (filters.status && filters.status !== "Alle") {
     results = results.filter((t) => t.status === filters.status);
   }
-
   if (filters.priority && filters.priority !== "Alle") {
     results = results.filter((t) => t.priority === filters.priority);
   }
-
   if (filters.category && filters.category !== "Alle") {
     results = results.filter((t) => t.category === filters.category);
   }
-
   if (filters.assignedAgentId && filters.assignedAgentId !== "Alle") {
     if (filters.assignedAgentId === "unassigned") {
       results = results.filter((t) => !t.assigned_agent_id);
@@ -406,65 +418,168 @@ export async function listTickets(
 }
 
 export async function getTicketDetail(
-  user: UserProfile,
+  ctx: WorkspaceContext,
   ticketIdOrNumber: string
 ): Promise<TicketDetailBundle | null> {
-  const state = await loadWorkspaceRecords();
-  const profileMap = new Map(state.profiles.map((p) => [p.id, p]));
-  const includeInternal = canViewInternalNotes(user);
+  const supabase = await createSupabaseServerClient();
+  const orgId = ctx.organization.id;
+  const includeInternal = canViewInternalNotes(ctx.role);
 
-  const ticket = state.tickets.find(
-    (t) =>
-      t.id === ticketIdOrNumber ||
-      t.ticket_number.toLowerCase() === ticketIdOrNumber.toLowerCase()
+  const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+    ticketIdOrNumber
   );
 
-  if (!ticket || !canAccessTicket(user, ticket)) {
+  let ticketQuery = supabase
+    .from("tickets")
+    .select("*")
+    .eq("organization_id", orgId);
+
+  ticketQuery = isUuid
+    ? ticketQuery.eq("id", ticketIdOrNumber)
+    : ticketQuery.ilike("ticket_number", ticketIdOrNumber);
+
+  const { data: ticketRow } = await ticketQuery.maybeSingle();
+  const ticket = ticketRow as TicketRecord | null;
+
+  if (!ticket || !canAccessTicket(ctx.role, ctx.userId, ticket, orgId)) {
     return null;
   }
 
-  const hydratedTicket = hydrateTicket(
-    ticket,
-    profileMap,
-    state.comments,
-    includeInternal
-  );
+  const profileMap = await loadOrgProfileMap(orgId);
 
-  const comments: TicketComment[] = state.comments
-    .filter((c) => c.ticket_id === ticket.id && (includeInternal || !c.is_internal))
-    .sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime())
-    .map((c) => ({
-      ...c,
-      author: profileMap.get(c.author_id) ?? getFallbackProfile(c.author_id),
-    }));
+  let commentsQuery = supabase
+    .from("ticket_comments")
+    .select("*")
+    .eq("organization_id", orgId)
+    .eq("ticket_id", ticket.id)
+    .order("created_at", { ascending: true });
 
-  const activities: TicketActivity[] = state.activities
-    .filter(
-      (a) =>
-        a.ticket_id === ticket.id &&
-        (includeInternal || a.action_type !== "internal_note_added")
-    )
-    .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
-    .map((a) => ({
-      ...a,
-      ticket_number: ticket.ticket_number,
-      actor: a.actor_id ? (profileMap.get(a.actor_id) ?? null) : null,
-    }));
+  if (!includeInternal) {
+    commentsQuery = commentsQuery.eq("visibility", "public");
+  }
 
-  const attachments = state.attachments.filter((att) => att.ticket_id === ticket.id);
+  let activityQuery = supabase
+    .from("ticket_activity")
+    .select("*")
+    .eq("organization_id", orgId)
+    .eq("ticket_id", ticket.id)
+    .order("created_at", { ascending: false });
 
-  // Match relevant KB articles by category or keyword overlap
-  const relatedArticles = state.articles
-    .filter((art) => art.status === "Published")
+  if (!includeInternal) {
+    activityQuery = activityQuery.neq("action_type", "internal_note_added");
+  }
+
+  const [
+    { data: commentRows },
+    { data: activityRows },
+    { data: attachmentRows },
+    { data: kbRows },
+  ] = await Promise.all([
+    commentsQuery,
+    activityQuery,
+    supabase
+      .from("ticket_attachments")
+      .select("*")
+      .eq("organization_id", orgId)
+      .eq("ticket_id", ticket.id)
+      .order("created_at", { ascending: false }),
+    supabase
+      .from("knowledge_articles")
+      .select("*")
+      .eq("organization_id", orgId)
+      .eq("status", "Published"),
+  ]);
+
+  const rawComments = (commentRows ?? []) as Array<Record<string, unknown>>;
+  const commentCountMap = new Map<string, number>([
+    [ticket.id, rawComments.length],
+  ]);
+
+  const comments: TicketComment[] = rawComments.map((c) => {
+    const authorId = c.author_id ? String(c.author_id) : null;
+    const visibility =
+      c.visibility === "internal" || c.is_internal === true ? "internal" : "public";
+    return {
+      id: String(c.id),
+      organization_id: String(c.organization_id),
+      ticket_id: String(c.ticket_id),
+      author_id: authorId,
+      author: authorId
+        ? (profileMap.get(authorId) ?? getDeletedUserFallback(authorId))
+        : getDeletedUserFallback(null),
+      body: String(c.body),
+      visibility,
+      is_internal: visibility === "internal",
+      is_ai_assisted: Boolean(c.is_ai_assisted),
+      created_at: String(c.created_at),
+      updated_at: String(c.updated_at),
+    };
+  });
+
+  const activities: TicketActivity[] = ((activityRows ?? []) as Array<
+    Record<string, unknown>
+  >).map((a) => ({
+    id: String(a.id),
+    organization_id: String(a.organization_id),
+    ticket_id: String(a.ticket_id),
+    ticket_number: ticket.ticket_number,
+    actor_id: a.actor_id ? String(a.actor_id) : null,
+    actor: a.actor_id ? (profileMap.get(String(a.actor_id)) ?? null) : null,
+    action_type: a.action_type as ActivityActionType,
+    summary: String(a.summary),
+    metadata: (a.metadata as Record<string, string | number | boolean | null>) ?? {},
+    created_at: String(a.created_at),
+  }));
+
+  const attachments: TicketAttachment[] = ((attachmentRows ?? []) as Array<
+    Record<string, unknown>
+  >).map((att) => ({
+    id: String(att.id),
+    organization_id: String(att.organization_id),
+    ticket_id: String(att.ticket_id),
+    uploaded_by: att.uploaded_by ? String(att.uploaded_by) : null,
+    uploader_name: String(
+      (att.uploaded_by && profileMap.get(String(att.uploaded_by))?.full_name) ||
+        "Benutzer"
+    ),
+    file_name: String(att.file_name),
+    file_size_bytes: Number(att.file_size_bytes ?? 0),
+    mime_type: String(att.mime_type ?? "application/octet-stream"),
+    storage_bucket: String(att.storage_bucket ?? "ticket-attachments"),
+    storage_path: String(att.storage_path),
+    created_at: String(att.created_at),
+  }));
+
+  const relatedArticles = ((kbRows ?? []) as Array<Record<string, unknown>>)
+    .map((art) => ({
+      id: String(art.id),
+      organization_id: String(art.organization_id),
+      slug: String(art.slug),
+      title: String(art.title),
+      excerpt: String(art.excerpt),
+      content: String(art.content),
+      category: art.category as TicketCategory,
+      tags: Array.isArray(art.tags) ? (art.tags as string[]) : [],
+      status: art.status as "Draft" | "Published",
+      author_id: art.author_id ? String(art.author_id) : null,
+      author_name: String(
+        (art.author_id && profileMap.get(String(art.author_id))?.full_name) ||
+          "IT-Redaktion"
+      ),
+      helpful_count: Number(art.helpful_count ?? 0),
+      view_count: Number(art.view_count ?? 0),
+      created_at: String(art.created_at),
+      updated_at: String(art.updated_at),
+    }))
     .filter((art) => {
       if (art.category === ticket.category) return true;
-      const titleWords = ticket.title.toLowerCase();
-      return art.tags.some((tag) => titleWords.includes(tag.toLowerCase()));
+      const lowerTitle = ticket.title.toLowerCase();
+      return art.tags.some((tag) => lowerTitle.includes(tag.toLowerCase()));
     })
     .slice(0, 3);
 
   return {
-    ticket: hydratedTicket,
+    ticket: hydrateTicket(ticket, profileMap, commentCountMap),
     comments,
     activities,
     attachments,
@@ -473,383 +588,488 @@ export async function getTicketDetail(
 }
 
 export async function createTicket(
-  actor: UserProfile,
+  ctx: WorkspaceContext,
   input: CreateTicketInput
 ): Promise<TicketWithRelations> {
-  const state = readDemoStore();
-  const profileMap = new Map(state.profiles.map((p) => [p.id, p]));
+  const supabase = await createSupabaseServerClient();
+  const orgId = ctx.organization.id;
 
-  const maxNumber = state.tickets.reduce((max, t) => {
-    const match = t.ticket_number.match(/TK-(\d+)/i);
-    const num = match ? parseInt(match[1], 10) : 1000;
-    return Math.max(max, num);
-  }, 1000);
+  const { data: ticketNumber, error: seqErr } = await supabase.rpc(
+    "next_ticket_number",
+    { target_org_id: orgId }
+  );
 
-  const nextTicketNumber = `TK-${maxNumber + 1}`;
-  const nowIso = new Date().toISOString();
+  if (seqErr || !ticketNumber) {
+    throw new Error(
+      seqErr?.message || "Ticketnummer konnte nicht generiert werden."
+    );
+  }
 
-  const requesterId =
-    canStaffManageTickets(actor) && input.requester_id ? input.requester_id : actor.id;
   const assignedAgentId =
-    canStaffManageTickets(actor) && input.assigned_agent_id
+    canStaffManageTickets(ctx.role) && input.assigned_agent_id
       ? input.assigned_agent_id
       : null;
 
-  const newTicket: TicketRecord = {
-    id: crypto.randomUUID(),
-    ticket_number: nextTicketNumber,
-    title: input.title.trim(),
-    description: input.description.trim(),
-    category: input.category,
-    priority: input.priority,
-    status: "Neu",
-    requester_id: requesterId,
-    assigned_agent_id: assignedAgentId,
-    sla_due_at: computeSlaDueAt(input.priority),
-    affected_device: input.affected_device?.trim() || null,
-    created_at: nowIso,
-    updated_at: nowIso,
-    resolved_at: null,
-  };
+  const { data: inserted, error } = await supabase
+    .from("tickets")
+    .insert({
+      organization_id: orgId,
+      ticket_number: String(ticketNumber),
+      title: input.title.trim(),
+      description: input.description.trim(),
+      category: input.category,
+      priority: input.priority,
+      status: "Neu",
+      requester_id: ctx.userId,
+      assigned_agent_id: assignedAgentId,
+      sla_due_at: computeSlaDueAt(input.priority),
+      affected_device: input.affected_device?.trim() || null,
+    })
+    .select("*")
+    .single();
 
-  if (!isDemoModeEnabled() && isSupabaseConfigured()) {
-    const supabase = await createSupabaseServerClient();
-    const { data, error } = await supabase
-      .from("tickets")
-      .insert(newTicket)
-      .select("*")
-      .single();
-    if (error) {
-      throw new Error(`Fehler beim Erstellen des Tickets: ${error.message}`);
-    }
-    await supabase.from("ticket_activity").insert({
-      ticket_id: data.id,
-      actor_id: actor.id,
-      action_type: "ticket_created",
-      summary: `Ticket #${nextTicketNumber} erstellt (Kategorie: ${input.category}, Priorität: ${input.priority})`,
-      metadata: { category: input.category, priority: input.priority },
-    });
-    return hydrateTicket(
-      data as TicketRecord,
-      profileMap,
-      state.comments,
-      canViewInternalNotes(actor)
-    );
+  if (error || !inserted) {
+    throw new Error(error?.message || "Ticket konnte nicht erstellt werden.");
   }
 
-  state.tickets.unshift(newTicket);
-  state.activities.unshift({
-    id: crypto.randomUUID(),
-    ticket_id: newTicket.id,
-    ticket_number: newTicket.ticket_number,
-    actor_id: actor.id,
+  await supabase.from("ticket_activity").insert({
+    organization_id: orgId,
+    ticket_id: inserted.id,
+    actor_id: ctx.userId,
     action_type: "ticket_created",
-    summary: `Ticket #${newTicket.ticket_number} erstellt (${newTicket.category} · ${newTicket.priority})`,
-    metadata: { category: newTicket.category, priority: newTicket.priority },
-    created_at: nowIso,
+    summary: `Ticket #${ticketNumber} erstellt (${input.category} · ${input.priority})`,
+    metadata: { category: input.category, priority: input.priority },
   });
 
-  writeDemoStore(state);
-  return hydrateTicket(newTicket, profileMap, state.comments, canViewInternalNotes(actor));
+  const profileMap = await loadOrgProfileMap(orgId);
+  return hydrateTicket(inserted as TicketRecord, profileMap, new Map());
 }
 
 export async function updateTicket(
-  actor: UserProfile,
+  ctx: WorkspaceContext,
   ticketId: string,
   input: UpdateTicketInput
 ): Promise<TicketWithRelations> {
-  const state = readDemoStore();
-  const profileMap = new Map(state.profiles.map((p) => [p.id, p]));
-  const idx = state.tickets.findIndex((t) => t.id === ticketId);
+  const supabase = await createSupabaseServerClient();
+  const orgId = ctx.organization.id;
 
-  if (idx === -1) {
-    throw new Error("Ticket wurde nicht gefunden.");
+  const { data: existingRow } = await supabase
+    .from("tickets")
+    .select("*")
+    .eq("organization_id", orgId)
+    .eq("id", ticketId)
+    .maybeSingle();
+
+  const existing = existingRow as TicketRecord | null;
+  if (!existing || !canAccessTicket(ctx.role, ctx.userId, existing, orgId)) {
+    throw new Error("Ticket wurde nicht gefunden oder Zugriff verweigert.");
   }
 
-  const existing = state.tickets[idx];
-  if (!canAccessTicket(actor, existing)) {
-    throw new Error("Keine Berechtigung zum Bearbeiten dieses Tickets.");
-  }
-
-  const isStaff = canStaffManageTickets(actor);
-  if (!isStaff) {
-    // Employees may only update title, description, or affected_device on their own open tickets
-    if (
-      input.status !== undefined ||
-      input.priority !== undefined ||
-      input.assigned_agent_id !== undefined
-    ) {
-      throw new Error(
-        "Nur IT-Agents und Administratoren dürfen Status, Priorität oder Zuweisung ändern."
-      );
-    }
-  }
-
-  const nowIso = new Date().toISOString();
-  const updated: TicketRecord = {
-    ...existing,
-    title: input.title !== undefined ? input.title.trim() : existing.title,
-    description:
-      input.description !== undefined ? input.description.trim() : existing.description,
-    category: input.category ?? existing.category,
-    priority: isStaff && input.priority ? input.priority : existing.priority,
-    status: isStaff && input.status ? input.status : existing.status,
-    assigned_agent_id:
-      isStaff && input.assigned_agent_id !== undefined
-        ? input.assigned_agent_id
-        : existing.assigned_agent_id,
-    affected_device:
-      input.affected_device !== undefined
-        ? input.affected_device?.trim() || null
-        : existing.affected_device,
-    updated_at: nowIso,
-    resolved_at: existing.resolved_at,
-  };
-
+  const isStaff = canStaffManageTickets(ctx.role);
   if (
-    (updated.status === "Gelöst" || updated.status === "Geschlossen") &&
-    existing.status !== "Gelöst" &&
-    existing.status !== "Geschlossen"
+    !isStaff &&
+    (input.status !== undefined ||
+      input.priority !== undefined ||
+      input.assigned_agent_id !== undefined)
   ) {
-    updated.resolved_at = nowIso;
-  } else if (updated.status !== "Gelöst" && updated.status !== "Geschlossen") {
-    updated.resolved_at = null;
-  }
-
-  if (!isDemoModeEnabled() && isSupabaseConfigured()) {
-    const supabase = await createSupabaseServerClient();
-    const { data, error } = await supabase
-      .from("tickets")
-      .update({
-        title: updated.title,
-        description: updated.description,
-        category: updated.category,
-        priority: updated.priority,
-        status: updated.status,
-        assigned_agent_id: updated.assigned_agent_id,
-        affected_device: updated.affected_device,
-        resolved_at: updated.resolved_at,
-      })
-      .eq("id", ticketId)
-      .select("*")
-      .single();
-
-    if (error) {
-      throw new Error(`Fehler beim Aktualisieren des Tickets: ${error.message}`);
-    }
-    return hydrateTicket(
-      data as TicketRecord,
-      profileMap,
-      state.comments,
-      canViewInternalNotes(actor)
+    throw new Error(
+      "Berechtigungsfehler: Nur IT-Agents und Administratoren dürfen Status, Priorität oder Zuweisung ändern."
     );
   }
 
-  state.tickets[idx] = updated;
+  const nextStatus = isStaff && input.status ? input.status : existing.status;
+  const nextPriority =
+    isStaff && input.priority ? input.priority : existing.priority;
+  const nextAgentId =
+    isStaff && input.assigned_agent_id !== undefined
+      ? input.assigned_agent_id
+      : existing.assigned_agent_id;
 
-  // Record specific audit log entries
-  if (updated.status !== existing.status) {
-    state.activities.unshift({
-      id: crypto.randomUUID(),
-      ticket_id: updated.id,
-      ticket_number: updated.ticket_number,
-      actor_id: actor.id,
-      action_type: "status_changed",
-      summary: `Status geändert von „${existing.status}“ auf „${updated.status}“`,
-      metadata: { from: existing.status, to: updated.status },
-      created_at: nowIso,
+  const { data: updated, error } = await supabase
+    .from("tickets")
+    .update({
+      title: input.title !== undefined ? input.title.trim() : existing.title,
+      description:
+        input.description !== undefined
+          ? input.description.trim()
+          : existing.description,
+      category: input.category ?? existing.category,
+      priority: nextPriority,
+      status: nextStatus,
+      assigned_agent_id: nextAgentId,
+      affected_device:
+        input.affected_device !== undefined
+          ? input.affected_device?.trim() || null
+          : existing.affected_device,
+    })
+    .eq("id", ticketId)
+    .eq("organization_id", orgId)
+    .select("*")
+    .single();
+
+  if (error || !updated) {
+    throw new Error(error?.message || "Ticket konnte nicht aktualisiert werden.");
+  }
+
+  const profileMap = await loadOrgProfileMap(orgId);
+  const activitiesToInsert: Array<{
+    organization_id: string;
+    ticket_id: string;
+    actor_id: string;
+    action_type: ActivityActionType;
+    summary: string;
+    metadata: Record<string, string | null>;
+  }> = [];
+
+  if (nextStatus !== existing.status) {
+    const isResolvedNow =
+      (nextStatus === "Gelöst" || nextStatus === "Geschlossen") &&
+      existing.status !== "Gelöst" &&
+      existing.status !== "Geschlossen";
+    const isReopened =
+      (existing.status === "Gelöst" || existing.status === "Geschlossen") &&
+      nextStatus !== "Gelöst" &&
+      nextStatus !== "Geschlossen";
+
+    activitiesToInsert.push({
+      organization_id: orgId,
+      ticket_id: ticketId,
+      actor_id: ctx.userId,
+      action_type: isResolvedNow
+        ? "ticket_resolved"
+        : isReopened
+          ? "ticket_reopened"
+          : "status_changed",
+      summary: isResolvedNow
+        ? `Ticket #${existing.ticket_number} als „${nextStatus}“ abgeschlossen`
+        : isReopened
+          ? `Ticket #${existing.ticket_number} wieder geöffnet (${nextStatus})`
+          : `Status geändert von „${existing.status}“ auf „${nextStatus}“`,
+      metadata: { from: existing.status, to: nextStatus },
     });
   }
 
-  if (updated.priority !== existing.priority) {
-    state.activities.unshift({
-      id: crypto.randomUUID(),
-      ticket_id: updated.id,
-      ticket_number: updated.ticket_number,
-      actor_id: actor.id,
+  if (nextPriority !== existing.priority) {
+    activitiesToInsert.push({
+      organization_id: orgId,
+      ticket_id: ticketId,
+      actor_id: ctx.userId,
       action_type: "priority_changed",
-      summary: `Priorität geändert von „${existing.priority}“ auf „${updated.priority}“`,
-      metadata: { from: existing.priority, to: updated.priority },
-      created_at: nowIso,
+      summary: `Priorität geändert von „${existing.priority}“ auf „${nextPriority}“`,
+      metadata: { from: existing.priority, to: nextPriority },
     });
   }
 
-  if (updated.assigned_agent_id !== existing.assigned_agent_id) {
-    const newAgentName = updated.assigned_agent_id
-      ? (profileMap.get(updated.assigned_agent_id)?.full_name ?? "IT-Agent")
-      : "Nicht zugewiesen";
-    state.activities.unshift({
-      id: crypto.randomUUID(),
-      ticket_id: updated.id,
-      ticket_number: updated.ticket_number,
-      actor_id: actor.id,
+  if (nextAgentId !== existing.assigned_agent_id) {
+    const agentName = nextAgentId
+      ? (profileMap.get(nextAgentId)?.full_name ?? "IT-Agent")
+      : null;
+    activitiesToInsert.push({
+      organization_id: orgId,
+      ticket_id: ticketId,
+      actor_id: ctx.userId,
       action_type: "agent_assigned",
-      summary: updated.assigned_agent_id
-        ? `Ticket zugewiesen an ${newAgentName}`
+      summary: agentName
+        ? `Ticket zugewiesen an ${agentName}`
         : "Ticket-Zuweisung aufgehoben",
-      metadata: { agent: newAgentName },
-      created_at: nowIso,
+      metadata: { agent: agentName },
     });
   }
 
-  if (
-    updated.title !== existing.title ||
-    updated.description !== existing.description ||
-    updated.category !== existing.category
-  ) {
-    state.activities.unshift({
-      id: crypto.randomUUID(),
-      ticket_id: updated.id,
-      ticket_number: updated.ticket_number,
-      actor_id: actor.id,
+  if (activitiesToInsert.length === 0) {
+    activitiesToInsert.push({
+      organization_id: orgId,
+      ticket_id: ticketId,
+      actor_id: ctx.userId,
       action_type: "ticket_updated",
-      summary: `Ticketdetails für #${updated.ticket_number} aktualisiert`,
+      summary: `Ticketdetails für #${existing.ticket_number} aktualisiert`,
       metadata: {},
-      created_at: nowIso,
     });
   }
 
-  writeDemoStore(state);
-  return hydrateTicket(updated, profileMap, state.comments, canViewInternalNotes(actor));
+  await supabase.from("ticket_activity").insert(activitiesToInsert);
+  return hydrateTicket(updated as TicketRecord, profileMap, new Map());
 }
 
 export async function addTicketComment(
-  actor: UserProfile,
+  ctx: WorkspaceContext,
   ticketId: string,
   input: CreateCommentInput
 ): Promise<TicketComment> {
-  const state = readDemoStore();
-  const profileMap = new Map(state.profiles.map((p) => [p.id, p]));
-  const ticketIdx = state.tickets.findIndex((t) => t.id === ticketId);
+  const supabase = await createSupabaseServerClient();
+  const orgId = ctx.organization.id;
 
-  if (ticketIdx === -1) {
-    throw new Error("Ticket wurde nicht gefunden.");
+  const { data: ticketRow } = await supabase
+    .from("tickets")
+    .select("*")
+    .eq("organization_id", orgId)
+    .eq("id", ticketId)
+    .maybeSingle();
+
+  const ticket = ticketRow as TicketRecord | null;
+  if (!ticket || !canAccessTicket(ctx.role, ctx.userId, ticket, orgId)) {
+    throw new Error("Ticket nicht gefunden oder keine Berechtigung.");
   }
 
-  const ticket = state.tickets[ticketIdx];
-  if (!canAccessTicket(actor, ticket)) {
-    throw new Error("Keine Berechtigung für dieses Ticket.");
-  }
-
-  if (input.is_internal && !canViewInternalNotes(actor)) {
+  if (input.visibility === "internal" && !canViewInternalNotes(ctx.role)) {
     throw new Error(
       "Berechtigungsfehler: Mitarbeiter dürfen keine internen IT-Notizen erstellen."
     );
   }
 
-  const nowIso = new Date().toISOString();
-  const commentRecord: Omit<TicketComment, "author"> = {
-    id: crypto.randomUUID(),
-    ticket_id: ticketId,
-    author_id: actor.id,
-    body: input.body.trim(),
-    is_internal: Boolean(input.is_internal),
-    is_ai_assisted: Boolean(input.is_ai_assisted),
-    created_at: nowIso,
-    updated_at: nowIso,
-  };
+  const isInternal = input.visibility === "internal";
 
-  if (!isDemoModeEnabled() && isSupabaseConfigured()) {
-    const supabase = await createSupabaseServerClient();
-    const { data, error } = await supabase
-      .from("ticket_comments")
-      .insert(commentRecord)
-      .select("*")
-      .single();
-    if (error) {
-      throw new Error(`Fehler beim Speichern des Kommentars: ${error.message}`);
-    }
-    return {
-      ...(data as Omit<TicketComment, "author">),
-      author: actor,
-    };
+  const { data: inserted, error } = await supabase
+    .from("ticket_comments")
+    .insert({
+      organization_id: orgId,
+      ticket_id: ticketId,
+      author_id: ctx.userId,
+      body: input.body.trim(),
+      visibility: input.visibility,
+      is_internal: isInternal,
+      is_ai_assisted: Boolean(input.is_ai_assisted),
+    })
+    .select("*")
+    .single();
+
+  if (error || !inserted) {
+    throw new Error(error?.message || "Kommentar konnte nicht gespeichert werden.");
   }
 
-  state.comments.push(commentRecord);
-  state.tickets[ticketIdx] = {
-    ...ticket,
-    updated_at: nowIso,
-  };
+  await Promise.all([
+    supabase
+      .from("tickets")
+      .update({ updated_at: new Date().toISOString() })
+      .eq("id", ticketId)
+      .eq("organization_id", orgId),
+    supabase.from("ticket_activity").insert({
+      organization_id: orgId,
+      ticket_id: ticketId,
+      actor_id: ctx.userId,
+      action_type: isInternal ? "internal_note_added" : "comment_added",
+      summary: isInternal
+        ? `Interne Notiz zu #${ticket.ticket_number} hinzugefügt`
+        : `Öffentliche Antwort zu #${ticket.ticket_number} gesendet`,
+      metadata: {
+        visibility: input.visibility,
+        ai_assisted: Boolean(input.is_ai_assisted),
+      },
+    }),
+  ]);
 
-  state.activities.unshift({
-    id: crypto.randomUUID(),
-    ticket_id: ticketId,
-    ticket_number: ticket.ticket_number,
-    actor_id: actor.id,
-    action_type: commentRecord.is_internal ? "internal_note_added" : "comment_added",
-    summary: commentRecord.is_internal
-      ? `Interne Notiz zu #${ticket.ticket_number} hinzugefügt`
-      : `Öffentliche Antwort zu #${ticket.ticket_number} gesendet`,
-    metadata: {
-      is_internal: commentRecord.is_internal,
-      ai_assisted: commentRecord.is_ai_assisted,
-    },
-    created_at: nowIso,
-  });
-
-  writeDemoStore(state);
   return {
-    ...commentRecord,
-    author: profileMap.get(actor.id) ?? actor,
+    id: String(inserted.id),
+    organization_id: orgId,
+    ticket_id: ticketId,
+    author_id: ctx.userId,
+    author: ctx.profile,
+    body: String(inserted.body),
+    visibility: input.visibility,
+    is_internal: isInternal,
+    is_ai_assisted: Boolean(inserted.is_ai_assisted),
+    created_at: String(inserted.created_at),
+    updated_at: String(inserted.updated_at),
   };
 }
 
-export async function deleteTicket(actor: UserProfile, ticketId: string): Promise<void> {
-  if (!canDeleteTicket(actor)) {
+export async function deleteTicket(
+  ctx: WorkspaceContext,
+  ticketId: string
+): Promise<void> {
+  if (!canDeleteTicket(ctx.role)) {
     throw new Error(
       "Berechtigungsfehler: Nur IT-Agents und Administratoren dürfen Tickets löschen."
     );
   }
 
-  if (!isDemoModeEnabled() && isSupabaseConfigured()) {
-    const supabase = await createSupabaseServerClient();
-    const { error } = await supabase.from("tickets").delete().eq("id", ticketId);
-    if (error) {
-      throw new Error(`Fehler beim Löschen des Tickets: ${error.message}`);
-    }
-    return;
-  }
+  const supabase = await createSupabaseServerClient();
+  const { error } = await supabase
+    .from("tickets")
+    .delete()
+    .eq("id", ticketId)
+    .eq("organization_id", ctx.organization.id);
 
-  const state = readDemoStore();
-  const exists = state.tickets.some((t) => t.id === ticketId);
-  if (!exists) {
-    throw new Error("Ticket wurde nicht gefunden.");
+  if (error) {
+    throw new Error(error.message || "Ticket konnte nicht gelöscht werden.");
   }
-
-  state.tickets = state.tickets.filter((t) => t.id !== ticketId);
-  state.comments = state.comments.filter((c) => c.ticket_id !== ticketId);
-  state.activities = state.activities.filter((a) => a.ticket_id !== ticketId);
-  state.attachments = state.attachments.filter((att) => att.ticket_id !== ticketId);
-  writeDemoStore(state);
 }
 
 // ==============================================================================
-// 3. Knowledge Base Queries & Mutations
+// 3. Attachments Metadata & Authorization
+// ==============================================================================
+export async function getPermittedTicketForAttachment(
+  ctx: WorkspaceContext,
+  ticketId: string
+): Promise<TicketRecord | null> {
+  const supabase = await createSupabaseServerClient();
+  const { data } = await supabase
+    .from("tickets")
+    .select("*")
+    .eq("organization_id", ctx.organization.id)
+    .eq("id", ticketId)
+    .maybeSingle();
+
+  const ticket = data as TicketRecord | null;
+  if (!ticket || !canAccessTicket(ctx.role, ctx.userId, ticket, ctx.organization.id)) {
+    return null;
+  }
+  return ticket;
+}
+
+export async function createTicketAttachmentRecord(
+  ctx: WorkspaceContext,
+  params: {
+    ticketId: string;
+    ticketNumber: string;
+    fileName: string;
+    fileSizeBytes: number;
+    mimeType: string;
+    storagePath: string;
+  }
+): Promise<TicketAttachment> {
+  const supabase = await createSupabaseServerClient();
+  const orgId = ctx.organization.id;
+
+  const { data, error } = await supabase
+    .from("ticket_attachments")
+    .insert({
+      organization_id: orgId,
+      ticket_id: params.ticketId,
+      uploaded_by: ctx.userId,
+      file_name: params.fileName,
+      file_size_bytes: params.fileSizeBytes,
+      mime_type: params.mimeType,
+      storage_bucket: "ticket-attachments",
+      storage_path: params.storagePath,
+    })
+    .select("*")
+    .single();
+
+  if (error || !data) {
+    throw new Error(error?.message || "Anhang-Metadaten konnten nicht gespeichert werden.");
+  }
+
+  await supabase.from("ticket_activity").insert({
+    organization_id: orgId,
+    ticket_id: params.ticketId,
+    actor_id: ctx.userId,
+    action_type: "attachment_added",
+    summary: `Datei „${params.fileName}“ zu #${params.ticketNumber} hochgeladen`,
+    metadata: { file_name: params.fileName, size_bytes: params.fileSizeBytes },
+  });
+
+  return {
+    id: String(data.id),
+    organization_id: orgId,
+    ticket_id: params.ticketId,
+    uploaded_by: ctx.userId,
+    uploader_name: ctx.profile.full_name,
+    file_name: String(data.file_name),
+    file_size_bytes: Number(data.file_size_bytes),
+    mime_type: String(data.mime_type),
+    storage_bucket: String(data.storage_bucket || "ticket-attachments"),
+    storage_path: String(data.storage_path),
+    created_at: String(data.created_at),
+  };
+}
+
+export async function getTicketAttachment(
+  ctx: WorkspaceContext,
+  ticketId: string,
+  attachmentId: string
+): Promise<TicketAttachment | null> {
+  const ticket = await getPermittedTicketForAttachment(ctx, ticketId);
+  if (!ticket) return null;
+
+  const supabase = await createSupabaseServerClient();
+  const { data } = await supabase
+    .from("ticket_attachments")
+    .select("*")
+    .eq("organization_id", ctx.organization.id)
+    .eq("ticket_id", ticketId)
+    .eq("id", attachmentId)
+    .maybeSingle();
+
+  if (!data) return null;
+
+  return {
+    id: String(data.id),
+    organization_id: String(data.organization_id),
+    ticket_id: String(data.ticket_id),
+    uploaded_by: data.uploaded_by ? String(data.uploaded_by) : null,
+    uploader_name: "Benutzer",
+    file_name: String(data.file_name),
+    file_size_bytes: Number(data.file_size_bytes),
+    mime_type: String(data.mime_type),
+    storage_bucket: String(data.storage_bucket || "ticket-attachments"),
+    storage_path: String(data.storage_path),
+    created_at: String(data.created_at),
+  };
+}
+
+// ==============================================================================
+// 4. Knowledge Base (Organization-Isolated)
 // ==============================================================================
 export async function listKnowledgeArticles(
-  user: UserProfile,
+  ctx: WorkspaceContext,
   filters: {
     search?: string;
     category?: TicketCategory | "Alle";
     status?: "Draft" | "Published" | "Alle";
   } = {}
 ): Promise<KnowledgeArticle[]> {
-  const state = await loadWorkspaceRecords();
-  const isStaff = canManageKnowledgeBase(user);
+  const supabase = await createSupabaseServerClient();
+  const orgId = ctx.organization.id;
+  const isStaff = canManageKnowledgeBase(ctx.role);
 
-  let list = state.articles.filter((art) => isStaff || art.status === "Published");
+  let query = supabase
+    .from("knowledge_articles")
+    .select("*")
+    .eq("organization_id", orgId)
+    .order("updated_at", { ascending: false });
+
+  if (!isStaff) {
+    query = query.eq("status", "Published");
+  } else if (filters.status && filters.status !== "Alle") {
+    query = query.eq("status", filters.status);
+  }
 
   if (filters.category && filters.category !== "Alle") {
-    list = list.filter((art) => art.category === filters.category);
+    query = query.eq("category", filters.category);
   }
 
-  if (isStaff && filters.status && filters.status !== "Alle") {
-    list = list.filter((art) => art.status === filters.status);
-  }
+  const [{ data: rows }, profileMap] = await Promise.all([
+    query,
+    loadOrgProfileMap(orgId),
+  ]);
+
+  let articles: KnowledgeArticle[] = ((rows ?? []) as Array<
+    Record<string, unknown>
+  >).map((art) => ({
+    id: String(art.id),
+    organization_id: String(art.organization_id),
+    slug: String(art.slug),
+    title: String(art.title),
+    excerpt: String(art.excerpt),
+    content: String(art.content),
+    category: art.category as TicketCategory,
+    tags: Array.isArray(art.tags) ? (art.tags as string[]) : [],
+    status: art.status as "Draft" | "Published",
+    author_id: art.author_id ? String(art.author_id) : null,
+    author_name: String(
+      (art.author_id && profileMap.get(String(art.author_id))?.full_name) ||
+        "IT-Redaktion"
+    ),
+    helpful_count: Number(art.helpful_count ?? 0),
+    view_count: Number(art.view_count ?? 0),
+    created_at: String(art.created_at),
+    updated_at: String(art.updated_at),
+  }));
 
   if (filters.search && filters.search.trim().length > 0) {
     const q = filters.search.trim().toLowerCase();
-    list = list.filter(
+    articles = articles.filter(
       (art) =>
         art.title.toLowerCase().includes(q) ||
         art.excerpt.toLowerCase().includes(q) ||
@@ -858,222 +1078,436 @@ export async function listKnowledgeArticles(
     );
   }
 
-  return list.sort(
-    (a, b) => new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime()
-  );
+  return articles;
 }
 
 export async function getKnowledgeArticle(
-  user: UserProfile,
+  ctx: WorkspaceContext,
   idOrSlug: string
 ): Promise<KnowledgeArticle | null> {
-  const state = await loadWorkspaceRecords();
-  const isStaff = canManageKnowledgeBase(user);
-
-  const article = state.articles.find(
-    (a) => a.id === idOrSlug || a.slug.toLowerCase() === idOrSlug.toLowerCase()
+  const supabase = await createSupabaseServerClient();
+  const orgId = ctx.organization.id;
+  const isStaff = canManageKnowledgeBase(ctx.role);
+  const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+    idOrSlug
   );
 
-  if (!article) return null;
-  if (!isStaff && article.status !== "Published") return null;
+  let query = supabase
+    .from("knowledge_articles")
+    .select("*")
+    .eq("organization_id", orgId);
 
-  return article;
+  query = isUuid ? query.eq("id", idOrSlug) : query.ilike("slug", idOrSlug);
+
+  const [{ data: art }, profileMap] = await Promise.all([
+    query.maybeSingle(),
+    loadOrgProfileMap(orgId),
+  ]);
+
+  if (!art) return null;
+  if (!isStaff && art.status !== "Published") return null;
+
+  return {
+    id: String(art.id),
+    organization_id: String(art.organization_id),
+    slug: String(art.slug),
+    title: String(art.title),
+    excerpt: String(art.excerpt),
+    content: String(art.content),
+    category: art.category as TicketCategory,
+    tags: Array.isArray(art.tags) ? (art.tags as string[]) : [],
+    status: art.status as "Draft" | "Published",
+    author_id: art.author_id ? String(art.author_id) : null,
+    author_name: String(
+      (art.author_id && profileMap.get(String(art.author_id))?.full_name) ||
+        "IT-Redaktion"
+    ),
+    helpful_count: Number(art.helpful_count ?? 0),
+    view_count: Number(art.view_count ?? 0),
+    created_at: String(art.created_at),
+    updated_at: String(art.updated_at),
+  };
 }
 
 export async function createKnowledgeArticle(
-  actor: UserProfile,
+  ctx: WorkspaceContext,
   input: KnowledgeArticleInput
 ): Promise<KnowledgeArticle> {
-  if (!canManageKnowledgeBase(actor)) {
+  if (!canManageKnowledgeBase(ctx.role)) {
     throw new Error(
       "Berechtigungsfehler: Nur IT-Agents und Administratoren dürfen Wissensdatenbank-Artikel erstellen."
     );
   }
 
-  const state = readDemoStore();
-  const nowIso = new Date().toISOString();
+  const supabase = await createSupabaseServerClient();
+  const orgId = ctx.organization.id;
   const baseSlug = slugifyGerman(input.title) || `artikel-${Date.now()}`;
-  const slug = state.articles.some((a) => a.slug === baseSlug)
-    ? `${baseSlug}-${Math.floor(100 + Math.random() * 900)}`
-    : baseSlug;
+  const uniqueSlug = `${baseSlug}-${crypto.randomBytes(2).toString("hex")}`;
 
-  const newArticle: KnowledgeArticle = {
-    id: crypto.randomUUID(),
-    slug,
-    title: input.title.trim(),
-    excerpt: input.excerpt.trim(),
-    content: input.content.trim(),
-    category: input.category,
-    tags: input.tags,
-    status: input.status,
-    author_id: actor.id,
-    author_name: actor.full_name,
-    helpful_count: 1,
-    view_count: 1,
-    created_at: nowIso,
-    updated_at: nowIso,
-  };
+  const { data, error } = await supabase
+    .from("knowledge_articles")
+    .insert({
+      organization_id: orgId,
+      slug: uniqueSlug,
+      title: input.title.trim(),
+      excerpt: input.excerpt.trim(),
+      content: input.content.trim(),
+      category: input.category,
+      tags: input.tags,
+      status: input.status,
+      author_id: ctx.userId,
+    })
+    .select("*")
+    .single();
 
-  if (!isDemoModeEnabled() && isSupabaseConfigured()) {
-    const supabase = await createSupabaseServerClient();
-    const { error } = await supabase.from("knowledge_articles").insert({
-      id: newArticle.id,
-      slug: newArticle.slug,
-      title: newArticle.title,
-      excerpt: newArticle.excerpt,
-      content: newArticle.content,
-      category: newArticle.category,
-      tags: newArticle.tags,
-      status: newArticle.status,
-      author_id: actor.id,
-    });
-    if (error) {
-      throw new Error(`Fehler beim Speichern des Artikels: ${error.message}`);
-    }
-    return newArticle;
+  if (error || !data) {
+    throw new Error(error?.message || "Artikel konnte nicht gespeichert werden.");
   }
 
-  state.articles.unshift(newArticle);
-  writeDemoStore(state);
-  return newArticle;
+  return {
+    id: String(data.id),
+    organization_id: orgId,
+    slug: String(data.slug),
+    title: String(data.title),
+    excerpt: String(data.excerpt),
+    content: String(data.content),
+    category: data.category as TicketCategory,
+    tags: Array.isArray(data.tags) ? (data.tags as string[]) : [],
+    status: data.status as "Draft" | "Published",
+    author_id: ctx.userId,
+    author_name: ctx.profile.full_name,
+    helpful_count: Number(data.helpful_count ?? 0),
+    view_count: Number(data.view_count ?? 0),
+    created_at: String(data.created_at),
+    updated_at: String(data.updated_at),
+  };
 }
 
 export async function updateKnowledgeArticle(
-  actor: UserProfile,
+  ctx: WorkspaceContext,
   articleId: string,
   input: Partial<KnowledgeArticleInput>
 ): Promise<KnowledgeArticle> {
-  if (!canManageKnowledgeBase(actor)) {
+  if (!canManageKnowledgeBase(ctx.role)) {
     throw new Error("Keine Berechtigung zum Bearbeiten von Wissensdatenbank-Artikeln.");
   }
 
-  const state = readDemoStore();
-  const idx = state.articles.findIndex((a) => a.id === articleId);
-  if (idx === -1) {
-    throw new Error("Artikel wurde nicht gefunden.");
+  const supabase = await createSupabaseServerClient();
+  const orgId = ctx.organization.id;
+
+  const { data, error } = await supabase
+    .from("knowledge_articles")
+    .update({
+      ...(input.title !== undefined ? { title: input.title.trim() } : {}),
+      ...(input.excerpt !== undefined ? { excerpt: input.excerpt.trim() } : {}),
+      ...(input.content !== undefined ? { content: input.content.trim() } : {}),
+      ...(input.category !== undefined ? { category: input.category } : {}),
+      ...(input.tags !== undefined ? { tags: input.tags } : {}),
+      ...(input.status !== undefined ? { status: input.status } : {}),
+    })
+    .eq("id", articleId)
+    .eq("organization_id", orgId)
+    .select("*")
+    .single();
+
+  if (error || !data) {
+    throw new Error(error?.message || "Artikel konnte nicht aktualisiert werden.");
   }
 
-  const existing = state.articles[idx];
-  const updated: KnowledgeArticle = {
-    ...existing,
-    title: input.title !== undefined ? input.title.trim() : existing.title,
-    excerpt: input.excerpt !== undefined ? input.excerpt.trim() : existing.excerpt,
-    content: input.content !== undefined ? input.content.trim() : existing.content,
-    category: input.category ?? existing.category,
-    tags: input.tags ?? existing.tags,
-    status: input.status ?? existing.status,
-    updated_at: new Date().toISOString(),
+  return {
+    id: String(data.id),
+    organization_id: orgId,
+    slug: String(data.slug),
+    title: String(data.title),
+    excerpt: String(data.excerpt),
+    content: String(data.content),
+    category: data.category as TicketCategory,
+    tags: Array.isArray(data.tags) ? (data.tags as string[]) : [],
+    status: data.status as "Draft" | "Published",
+    author_id: data.author_id ? String(data.author_id) : null,
+    author_name: ctx.profile.full_name,
+    helpful_count: Number(data.helpful_count ?? 0),
+    view_count: Number(data.view_count ?? 0),
+    created_at: String(data.created_at),
+    updated_at: String(data.updated_at),
   };
-
-  state.articles[idx] = updated;
-  writeDemoStore(state);
-  return updated;
 }
 
 export async function deleteKnowledgeArticle(
-  actor: UserProfile,
+  ctx: WorkspaceContext,
   articleId: string
 ): Promise<void> {
-  if (!canManageKnowledgeBase(actor)) {
+  if (!canManageKnowledgeBase(ctx.role)) {
     throw new Error("Keine Berechtigung zum Löschen von Wissensdatenbank-Artikeln.");
   }
 
-  const state = readDemoStore();
-  state.articles = state.articles.filter((a) => a.id !== articleId);
-  writeDemoStore(state);
+  const supabase = await createSupabaseServerClient();
+  const { error } = await supabase
+    .from("knowledge_articles")
+    .delete()
+    .eq("id", articleId)
+    .eq("organization_id", ctx.organization.id);
+
+  if (error) {
+    throw new Error(error.message || "Artikel konnte nicht gelöscht werden.");
+  }
 }
 
 // ==============================================================================
-// 4. User Management & Staff Directory
+// 5. Organization Members, Agents & Invitations
 // ==============================================================================
-export async function listSupportAgents(): Promise<UserProfile[]> {
-  const state = await loadWorkspaceRecords();
-  return state.profiles.filter(
-    (p) => p.is_active && (p.role === "agent" || p.role === "admin")
-  );
+export async function listOrganizationMembers(
+  ctx: WorkspaceContext
+): Promise<MemberWithProfile[]> {
+  const supabase = await createSupabaseServerClient();
+  const { data } = await supabase
+    .from("organization_members")
+    .select("*, profile:profiles(*)")
+    .eq("organization_id", ctx.organization.id)
+    .order("joined_at", { ascending: true });
+
+  return ((data ?? []) as Array<Record<string, unknown>>)
+    .filter((row) => Boolean(row.profile))
+    .map((row) => ({
+      id: String(row.id),
+      organization_id: String(row.organization_id),
+      user_id: String(row.user_id),
+      role: row.role as UserRole,
+      status: row.status as "active" | "suspended",
+      invited_at: row.invited_at ? String(row.invited_at) : null,
+      joined_at: String(row.joined_at),
+      created_at: String(row.created_at),
+      updated_at: String(row.updated_at),
+      profile: row.profile as UserProfile,
+    }));
 }
 
-export async function listAllProfiles(
-  actor: UserProfile,
-  filters: { search?: string; role?: UserRole | "Alle" } = {}
+export async function listSupportAgents(
+  ctx: WorkspaceContext
 ): Promise<UserProfile[]> {
-  if (!canStaffManageTickets(actor)) {
-    return [actor];
-  }
-
-  const state = await loadWorkspaceRecords();
-  let profiles = [...state.profiles];
-
-  if (filters.role && filters.role !== "Alle") {
-    profiles = profiles.filter((p) => p.role === filters.role);
-  }
-
-  if (filters.search && filters.search.trim().length > 0) {
-    const q = filters.search.trim().toLowerCase();
-    profiles = profiles.filter(
-      (p) =>
-        p.full_name.toLowerCase().includes(q) ||
-        p.email.toLowerCase().includes(q) ||
-        p.department.toLowerCase().includes(q) ||
-        p.job_title.toLowerCase().includes(q)
-    );
-  }
-
-  return profiles.sort((a, b) => a.full_name.localeCompare(b.full_name, "de"));
+  const members = await listOrganizationMembers(ctx);
+  return members
+    .filter(
+      (m) => m.status === "active" && (m.role === "agent" || m.role === "admin")
+    )
+    .map((m) => m.profile);
 }
 
-export async function updateUserRoleOrStatus(
-  actor: UserProfile,
-  targetUserId: string,
-  updates: {
-    role?: UserRole;
-    is_active?: boolean;
-    department?: string;
-    job_title?: string;
-  }
-): Promise<UserProfile> {
-  if (!canManageUsers(actor)) {
+export async function updateOrganizationMember(
+  ctx: WorkspaceContext,
+  memberId: string,
+  updates: { role?: UserRole; status?: "active" | "suspended" }
+): Promise<MemberWithProfile> {
+  if (!canManageWorkspace(ctx.role)) {
     throw new Error(
-      "Berechtigungsfehler: Nur Administratoren dürfen Benutzerrollen oder den Aktivierungsstatus ändern."
+      "Berechtigungsfehler: Nur Administratoren dürfen Mitgliederrollen oder den Status ändern."
     );
   }
 
-  if (actor.id === targetUserId) {
-    if (updates.role && updates.role !== "admin") {
-      throw new Error(
-        "Sicherheitsrichtlinie: Sie können sich nicht selbst die Administrator-Rolle entziehen."
-      );
-    }
-    if (updates.is_active === false) {
-      throw new Error(
-        "Sicherheitsrichtlinie: Sie können Ihr eigenes Administratorkonto nicht deaktivieren."
-      );
-    }
+  const supabase = await createSupabaseServerClient();
+  const { data, error } = await supabase
+    .from("organization_members")
+    .update({
+      ...(updates.role !== undefined ? { role: updates.role } : {}),
+      ...(updates.status !== undefined ? { status: updates.status } : {}),
+    })
+    .eq("id", memberId)
+    .eq("organization_id", ctx.organization.id)
+    .select("*, profile:profiles(*)")
+    .single();
+
+  if (error || !data) {
+    throw new Error(
+      error?.message || "Mitglied konnte nicht aktualisiert werden."
+    );
   }
 
-  const state = readDemoStore();
-  const idx = state.profiles.findIndex((p) => p.id === targetUserId);
-  if (idx === -1) {
-    throw new Error("Benutzerprofil wurde nicht gefunden.");
+  return {
+    id: String(data.id),
+    organization_id: String(data.organization_id),
+    user_id: String(data.user_id),
+    role: data.role as UserRole,
+    status: data.status as "active" | "suspended",
+    invited_at: data.invited_at ? String(data.invited_at) : null,
+    joined_at: String(data.joined_at),
+    created_at: String(data.created_at),
+    updated_at: String(data.updated_at),
+    profile: data.profile as UserProfile,
+  };
+}
+
+export async function removeOrganizationMember(
+  ctx: WorkspaceContext,
+  memberId: string
+): Promise<void> {
+  if (!canManageWorkspace(ctx.role)) {
+    throw new Error(
+      "Berechtigungsfehler: Nur Administratoren dürfen Mitglieder entfernen."
+    );
   }
 
-  const existing = state.profiles[idx];
-  const updated: UserProfile = {
-    ...existing,
-    role: updates.role ?? existing.role,
-    is_active: updates.is_active ?? existing.is_active,
-    department: updates.department?.trim() || existing.department,
-    job_title: updates.job_title?.trim() || existing.job_title,
-    updated_at: new Date().toISOString(),
+  const supabase = await createSupabaseServerClient();
+  const { error } = await supabase
+    .from("organization_members")
+    .delete()
+    .eq("id", memberId)
+    .eq("organization_id", ctx.organization.id);
+
+  if (error) {
+    throw new Error(error.message || "Mitglied konnte nicht entfernt werden.");
+  }
+}
+
+export async function listOrganizationInvitations(
+  ctx: WorkspaceContext
+): Promise<InvitationRecord[]> {
+  if (!canManageWorkspace(ctx.role)) {
+    return [];
+  }
+
+  const supabase = await createSupabaseServerClient();
+  const [{ data: invRows }, profileMap] = await Promise.all([
+    supabase
+      .from("invitations")
+      .select("*")
+      .eq("organization_id", ctx.organization.id)
+      .order("created_at", { ascending: false }),
+    loadOrgProfileMap(ctx.organization.id),
+  ]);
+
+  return ((invRows ?? []) as Array<Record<string, unknown>>).map((inv) => ({
+    id: String(inv.id),
+    organization_id: String(inv.organization_id),
+    organization_name: ctx.organization.name,
+    email: String(inv.email),
+    role: inv.role as UserRole,
+    invited_by: inv.invited_by ? String(inv.invited_by) : null,
+    inviter_name: String(
+      (inv.invited_by && profileMap.get(String(inv.invited_by))?.full_name) ||
+        "Administrator"
+    ),
+    status: inv.status as InvitationRecord["status"],
+    expires_at: String(inv.expires_at),
+    accepted_at: inv.accepted_at ? String(inv.accepted_at) : null,
+    created_at: String(inv.created_at),
+  }));
+}
+
+export async function createOrganizationInvitation(
+  ctx: WorkspaceContext,
+  email: string,
+  role: UserRole
+): Promise<{ invitation: InvitationRecord; rawToken: string }> {
+  if (!canManageWorkspace(ctx.role)) {
+    throw new Error(
+      "Berechtigungsfehler: Nur Administratoren dürfen Einladungen versenden."
+    );
+  }
+
+  const normalizedEmail = email.trim().toLowerCase();
+  const rawToken = crypto.randomBytes(24).toString("hex");
+  const tokenHash = crypto
+    .createHash("sha256")
+    .update(rawToken)
+    .digest("hex");
+  const expiresAt = new Date(Date.now() + 7 * 24 * 3600 * 1000).toISOString();
+
+  const supabase = await createSupabaseServerClient();
+  const { data, error } = await supabase
+    .from("invitations")
+    .insert({
+      organization_id: ctx.organization.id,
+      email: normalizedEmail,
+      role,
+      token_hash: tokenHash,
+      invited_by: ctx.userId,
+      status: "pending",
+      expires_at: expiresAt,
+    })
+    .select("*")
+    .single();
+
+  if (error || !data) {
+    throw new Error(error?.message || "Einladung konnte nicht erstellt werden.");
+  }
+
+  return {
+    rawToken,
+    invitation: {
+      id: String(data.id),
+      organization_id: ctx.organization.id,
+      organization_name: ctx.organization.name,
+      email: normalizedEmail,
+      role,
+      invited_by: ctx.userId,
+      inviter_name: ctx.profile.full_name,
+      status: "pending",
+      expires_at: expiresAt,
+      accepted_at: null,
+      created_at: String(data.created_at),
+    },
+  };
+}
+
+export async function revokeOrganizationInvitation(
+  ctx: WorkspaceContext,
+  invitationId: string
+): Promise<void> {
+  if (!canManageWorkspace(ctx.role)) {
+    throw new Error("Keine Berechtigung zum Widerrufen von Einladungen.");
+  }
+
+  const supabase = await createSupabaseServerClient();
+  const { error } = await supabase
+    .from("invitations")
+    .update({ status: "revoked" })
+    .eq("id", invitationId)
+    .eq("organization_id", ctx.organization.id);
+
+  if (error) {
+    throw new Error(error.message || "Einladung konnte nicht widerrufen werden.");
+  }
+}
+
+export async function updateOrganizationSettings(
+  ctx: WorkspaceContext,
+  updates: { name: string; ticketPrefix?: string }
+): Promise<Organization> {
+  if (!canManageWorkspace(ctx.role)) {
+    throw new Error(
+      "Berechtigungsfehler: Nur Administratoren dürfen Arbeitsbereich-Einstellungen ändern."
+    );
+  }
+
+  const supabase = await createSupabaseServerClient();
+  const nextSettings = {
+    ...ctx.organization.settings,
+    ...(updates.ticketPrefix
+      ? { ticket_prefix: updates.ticketPrefix.toUpperCase() }
+      : {}),
   };
 
-  state.profiles[idx] = updated;
-  writeDemoStore(state);
-  return updated;
+  const { data, error } = await supabase
+    .from("organizations")
+    .update({
+      name: updates.name.trim(),
+      settings: nextSettings,
+    })
+    .eq("id", ctx.organization.id)
+    .select("*")
+    .single();
+
+  if (error || !data) {
+    throw new Error(
+      error?.message || "Organisationseinstellungen konnten nicht gespeichert werden."
+    );
+  }
+
+  return data as Organization;
 }
 
 export async function updateOwnUserProfile(
-  actor: UserProfile,
+  userId: string,
   updates: {
     full_name: string;
     department: string;
@@ -1082,32 +1516,60 @@ export async function updateOwnUserProfile(
     location?: string | null;
   }
 ): Promise<UserProfile> {
-  const state = readDemoStore();
-  const idx = state.profiles.findIndex((p) => p.id === actor.id);
-  if (idx === -1) {
-    throw new Error("Profil nicht gefunden.");
-  }
-
-  const existing = state.profiles[idx];
+  const supabase = await createSupabaseServerClient();
   const parts = updates.full_name.trim().split(/\s+/);
   const initials =
     parts.length >= 2
       ? `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase()
       : updates.full_name.slice(0, 2).toUpperCase();
 
-  // Security: role and is_active are NEVER modifiable via updateOwnUserProfile
-  const updated: UserProfile = {
-    ...existing,
-    full_name: updates.full_name.trim(),
-    department: updates.department.trim(),
-    job_title: updates.job_title.trim(),
-    phone: updates.phone?.trim() || null,
-    location: updates.location?.trim() || existing.location,
-    avatar_initials: initials,
-    updated_at: new Date().toISOString(),
-  };
+  const { data, error } = await supabase
+    .from("profiles")
+    .update({
+      full_name: updates.full_name.trim(),
+      department: updates.department.trim(),
+      job_title: updates.job_title.trim(),
+      phone: updates.phone?.trim() || null,
+      location: updates.location?.trim() || null,
+      avatar_initials: initials || "MD",
+    })
+    .eq("id", userId)
+    .select("*")
+    .single();
 
-  state.profiles[idx] = updated;
-  writeDemoStore(state);
-  return updated;
+  if (error || !data) {
+    throw new Error(error?.message || "Profil konnte nicht aktualisiert werden.");
+  }
+
+  return data as UserProfile;
+}
+
+export async function logAIDiagnostic(
+  ctx: WorkspaceContext,
+  entry: {
+    ticketId?: string | null;
+    actionType: string;
+    modelUsed: string;
+    kbArticleIds: string[];
+    status: "success" | "error";
+    inputCharCount: number;
+    latencyMs: number;
+  }
+): Promise<void> {
+  try {
+    const supabase = await createSupabaseServerClient();
+    await supabase.from("ai_diagnostics").insert({
+      organization_id: ctx.organization.id,
+      ticket_id: entry.ticketId ?? null,
+      user_id: ctx.userId,
+      action_type: entry.actionType,
+      model_used: entry.modelUsed,
+      kb_article_ids: entry.kbArticleIds,
+      status: entry.status,
+      input_char_count: entry.inputCharCount,
+      latency_ms: entry.latencyMs,
+    });
+  } catch {
+    // Non-blocking audit telemetry
+  }
 }

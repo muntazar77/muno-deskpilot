@@ -4,14 +4,6 @@ import React, { useEffect, useId, useRef } from "react";
 import { X } from "lucide-react";
 import { cn } from "@/lib/utils";
 
-/**
- * Native HTML <dialog> modal component following modern-web-guidance: `dialog`
- * - Opened via `dialog.showModal()` (never `open` attribute or `show()`)
- * - No redundant `role="dialog"`, `aria-modal`, or manual focus trap
- * - `aria-labelledby` points to the dialog heading
- * - Resets `dialog.returnValue = ''` on close
- * - Light-dismiss support via `closedby="any"` + pointer bounds fallback
- */
 export function ModalDialog({
   open,
   onClose,
@@ -90,20 +82,17 @@ export function ModalDialog({
         pressedOutsideRef.current = false;
       }}
       className={cn(
-        "dp-dialog m-auto w-[calc(100%-2rem)] rounded-xl border border-slate-200 bg-white p-0 text-slate-900 shadow-2xl dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100",
+        "md-dialog m-auto w-[calc(100%-2rem)] rounded-xl border border-slate-200 bg-white p-0 text-slate-900 shadow-xl",
         maxWidthClass
       )}
     >
-      <div className="flex items-start justify-between gap-4 border-b border-slate-200 px-6 py-4 dark:border-slate-800">
+      <div className="flex items-start justify-between gap-4 border-b border-slate-200 px-6 py-4">
         <div>
-          <h2 id={titleId} className="text-base font-semibold tracking-tight">
+          <h2 id={titleId} className="text-base font-semibold tracking-tight text-slate-900">
             {title}
           </h2>
           {description && (
-            <p
-              id={descId}
-              className="mt-1 text-xs text-slate-500 dark:text-slate-400"
-            >
+            <p id={descId} className="mt-1 text-xs text-slate-500">
               {description}
             </p>
           )}
@@ -112,7 +101,7 @@ export function ModalDialog({
           type="button"
           onClick={() => dialogRef.current?.close()}
           aria-label="Dialog schließen"
-          className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+          className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 cursor-pointer"
         >
           <X aria-hidden="true" className="h-4 w-4" />
         </button>

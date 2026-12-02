@@ -1,8 +1,8 @@
 {
-  "name": "muno-deskpilot",
+  "name": "monodesk",
   "version": "1.0.0",
   "private": true,
-  "description": "Muno DeskPilot (DeskPilot DE) — Intelligenter IT-Support. Einfach organisiert.",
+  "description": "MonoDesk — IT-Support. Klar organisiert. Intelligent unterstützt.",
   "scripts": {
     "dev": "next dev",
     "build": "next build",

@@ -58,9 +58,12 @@ export function CreateTicketDialog({
           assigned_agent_id: values.assigned_agent_id || null,
         }),
       });
-      const data = await response.json();
+      const data = (await response.json().catch(() => ({}))) as {
+        ticket?: { ticket_number: string; title: string };
+        error?: string;
+      };
 
-      if (!response.ok) {
+      if (!response.ok || !data.ticket) {
         throw new Error(data.error || "Ticket konnte nicht angelegt werden.");
       }
 

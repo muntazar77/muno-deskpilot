@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
   AlertCircle,
@@ -11,6 +11,7 @@ import {
   HelpCircle,
   Loader2,
   Plus,
+  RotateCcw,
   Send,
   ShieldAlert,
   Sparkles,
@@ -54,6 +55,24 @@ const PRESET_SCENARIOS = [
   },
 ];
 
+const CLIENT_AI_TIMEOUT_MS = 25_000;
+
+function getGermanAIErrorMessage(status: number, serverError?: string): string {
+  if (serverError && serverError.trim().length > 0) {
+    return serverError;
+  }
+  if (status === 429) {
+    return "Das KI-Kontingent (Rate Limit) wurde vorübergehend erreicht. Bitte warten Sie einen kurzen Moment und versuchen Sie es erneut.";
+  }
+  if (status === 504) {
+    return "Die KI-Anfrage hat das Zeitlimit überschritten. Bitte versuchen Sie es erneut.";
+  }
+  if (status === 503) {
+    return "Der KI-Dienst ist derzeit nicht konfiguriert oder nicht verfügbar.";
+  }
+  return "Die KI-Diagnose konnte nicht abgeschlossen werden. Bitte versuchen Sie es erneut.";
+}
+
 export function AIWorkspaceClient({
   isGeminiLive,
   geminiModel,
@@ -62,6 +81,7 @@ export function AIWorkspaceClient({
   geminiModel: string;
 }) {
   const { toast } = useToast();
+  const abortRef = useRef<AbortController | null>(null);
   const [activeScenarioId, setActiveScenarioId] = useState<string | null>(null);
   const [queryInput, setQueryInput] = useState("");
   const [submittedPrompt, setSubmittedPrompt] = useState<string | null>(null);
@@ -70,19 +90,32 @@ export function AIWorkspaceClient({
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [copiedReply, setCopiedReply] = useState(false);
 
+  useEffect(() => {
+    return () => {
+      abortRef.current?.abort();
+    };
+  }, []);
+
   const runDiagnosis = async (promptText: string, scenarioId = "custom") => {
     const trimmed = promptText.trim();
-    if (trimmed.length < 5) return;
+    if (trimmed.length < 5 || loading) return;
+
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+    const timeoutId = setTimeout(() => controller.abort(), CLIENT_AI_TIMEOUT_MS);
 
     setActiveScenarioId(scenarioId);
     setSubmittedPrompt(trimmed);
     setErrorMessage(null);
+    setResult(null);
     setLoading(true);
 
     try {
       const res = await fetch("/api/ai/assist", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        signal: controller.signal,
         body: JSON.stringify({
           actionType: "workspace_query",
           customQuery: trimmed,
@@ -92,13 +125,23 @@ export function AIWorkspaceClient({
           },
         }),
       });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || "Diagnose fehlgeschlagen.");
+      const data = (await res.json().catch(() => ({}))) as {
+        analysis?: TicketAIAnalysisResult;
+        error?: string;
+      };
+      if (!res.ok || !data.analysis) {
+        throw new Error(getGermanAIErrorMessage(res.status, data.error));
       }
       setResult(data.analysis);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : "Unbekannter Fehler";
+      const isAbort =
+        controller.signal.aborted ||
+        (err instanceof Error && err.name === "AbortError");
+      const msg = isAbort
+        ? "Die KI-Anfrage hat das Zeitlimit überschritten. Bitte versuchen Sie es erneut."
+        : err instanceof Error
+          ? err.message
+          : "Ein unerwarteter Fehler ist aufgetreten.";
       setErrorMessage(msg);
       toast({
         title: "KI-Diagnose nicht möglich",
@@ -106,6 +149,10 @@ export function AIWorkspaceClient({
         variant: "error",
       });
     } finally {
+      clearTimeout(timeoutId);
+      if (abortRef.current === controller) {
+        abortRef.current = null;
+      }
       setLoading(false);
     }
   };
@@ -260,12 +307,39 @@ export function AIWorkspaceClient({
               </div>
             )}
 
-            {errorMessage && (
+            {errorMessage && !loading && (
               <div
                 role="alert"
-                className="rounded-lg border border-rose-200 bg-rose-50 p-4 text-xs text-rose-800"
+                className="flex flex-col gap-3 rounded-lg border border-rose-200 bg-rose-50 p-4 text-xs text-rose-800 sm:flex-row sm:items-center sm:justify-between"
               >
-                {errorMessage}
+                <div className="flex items-start gap-2.5">
+                  <AlertCircle
+                    aria-hidden="true"
+                    className="mt-0.5 h-4 w-4 shrink-0 text-rose-600"
+                  />
+                  <div>
+                    <p className="font-semibold text-rose-900">
+                      KI-Diagnose fehlgeschlagen
+                    </p>
+                    <p className="mt-0.5 leading-relaxed">{errorMessage}</p>
+                  </div>
+                </div>
+                {submittedPrompt && isGeminiLive && (
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={() =>
+                      runDiagnosis(
+                        submittedPrompt,
+                        activeScenarioId || "custom"
+                      )
+                    }
+                    className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg border border-rose-300 bg-white px-3 py-1.5 text-xs font-semibold text-rose-800 transition hover:bg-rose-100 disabled:opacity-50 cursor-pointer"
+                  >
+                    <RotateCcw aria-hidden="true" className="h-3.5 w-3.5" />
+                    <span>Erneut versuchen</span>
+                  </button>
+                )}
               </div>
             )}
 

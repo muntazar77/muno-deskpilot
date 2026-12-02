@@ -1,6 +1,7 @@
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import {
+  createSupabaseAdminClient,
   createSupabaseServerClient,
   isSupabaseConfigured,
 } from "@/lib/supabase/server";
@@ -76,6 +77,47 @@ export function canManageWorkspace(role: UserRole): boolean {
 // Server-Side Session & Active Organization Resolution
 // ==============================================================================
 
+function buildProfilePayload(user: {
+  id: string;
+  email?: string;
+  user_metadata?: Record<string, unknown>;
+}) {
+  const fullName =
+    String(user.user_metadata?.full_name || "").trim() ||
+    (user.email ? user.email.split("@")[0] : "Benutzer");
+  const parts = fullName.split(/\s+/);
+  const initials =
+    parts.length >= 2
+      ? `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase()
+      : fullName.slice(0, 2).toUpperCase();
+
+  return {
+    id: user.id,
+    email: (user.email || `${user.id}@monodesk.local`).toLowerCase(),
+    full_name: fullName,
+    department:
+      String(user.user_metadata?.department || "").trim() || "Allgemein",
+    job_title: "Mitarbeiter",
+    avatar_initials: initials || "MD",
+  };
+}
+
+function buildFallbackProfile(user: {
+  id: string;
+  email?: string;
+  user_metadata?: Record<string, unknown>;
+}): UserProfile {
+  const payload = buildProfilePayload(user);
+  const nowIso = new Date().toISOString();
+  return {
+    ...payload,
+    phone: null,
+    location: null,
+    created_at: nowIso,
+    updated_at: nowIso,
+  };
+}
+
 export async function getAuthContext(): Promise<AuthContext> {
   const supabaseReady = isSupabaseConfigured();
 
@@ -111,7 +153,7 @@ export async function getAuthContext(): Promise<AuthContext> {
       };
     }
 
-    // Load or safely initialize profile
+    // Load or safely auto-create profile
     let { data: profileData } = await supabase
       .from("profiles")
       .select("*")
@@ -119,49 +161,66 @@ export async function getAuthContext(): Promise<AuthContext> {
       .maybeSingle();
 
     if (!profileData) {
-      const fullName =
-        String(user.user_metadata?.full_name || "").trim() ||
-        (user.email ? user.email.split("@")[0] : "Benutzer");
-      const parts = fullName.split(/\s+/);
-      const initials =
-        parts.length >= 2
-          ? `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase()
-          : fullName.slice(0, 2).toUpperCase();
+      const payload = buildProfilePayload(user);
+      const adminClient = createSupabaseAdminClient();
 
-      const { data: createdProfile } = await supabase
-        .from("profiles")
-        .upsert({
-          id: user.id,
-          email: (user.email || "").toLowerCase(),
-          full_name: fullName,
-          department: "Allgemein",
-          job_title: "Mitarbeiter",
-          avatar_initials: initials || "MD",
-        })
-        .select("*")
-        .single();
+      if (adminClient) {
+        const { data: adminProfile } = await adminClient
+          .from("profiles")
+          .upsert(payload, { onConflict: "id" })
+          .select("*")
+          .maybeSingle();
+        profileData = adminProfile;
+      }
 
-      profileData = createdProfile;
+      if (!profileData) {
+        const { data: createdProfile } = await supabase
+          .from("profiles")
+          .upsert(payload, { onConflict: "id" })
+          .select("*")
+          .maybeSingle();
+        profileData = createdProfile;
+      }
     }
 
-    if (!profileData) {
-      return {
-        userId: user.id,
-        profile: null,
-        memberships: [],
-        activeMembership: null,
-        activeOrganization: null,
-        isSupabaseReady: true,
-        authError: "Benutzerprofil konnte nicht geladen werden.",
-      };
-    }
+    const resolvedProfile: UserProfile = profileData
+      ? (profileData as UserProfile)
+      : buildFallbackProfile(user);
 
-    const { data: membershipRows } = await supabase
+    const membershipResult = await supabase
       .from("organization_members")
       .select("*, organization:organizations(*)")
       .eq("user_id", user.id)
       .eq("status", "active")
       .order("joined_at", { ascending: true });
+    let membershipRows: Array<Record<string, unknown>> | null =
+      membershipResult.data as Array<Record<string, unknown>> | null;
+    const membershipError = membershipResult.error;
+
+    if (membershipError) {
+      console.error(
+        "[MonoDesk] Mitgliedschaften konnten nicht geladen werden:",
+        membershipError.message
+      );
+      // Fallback: two plain queries without the embedded relation
+      const { data: plainMembers } = await supabase
+        .from("organization_members")
+        .select("*")
+        .eq("user_id", user.id)
+        .eq("status", "active")
+        .order("joined_at", { ascending: true });
+      const orgIds = (plainMembers ?? []).map((m) => m.organization_id);
+      const { data: orgRows } = orgIds.length
+        ? await supabase.from("organizations").select("*").in("id", orgIds)
+        : { data: [] as Organization[] };
+      const orgMap = new Map(
+        ((orgRows ?? []) as Organization[]).map((o) => [o.id, o])
+      );
+      membershipRows = (plainMembers ?? []).map((m) => ({
+        ...m,
+        organization: orgMap.get(m.organization_id) ?? null,
+      }));
+    }
 
     const memberships = ((membershipRows ?? []) as Array<
       Record<string, unknown>
@@ -190,7 +249,7 @@ export async function getAuthContext(): Promise<AuthContext> {
 
     return {
       userId: user.id,
-      profile: profileData as UserProfile,
+      profile: resolvedProfile,
       memberships,
       activeMembership,
       activeOrganization: activeMembership?.organization ?? null,
@@ -216,15 +275,21 @@ export async function requireAuthenticatedUser(): Promise<AuthContext> {
   if (!ctx.isSupabaseReady) {
     redirect("/login?error=unconfigured");
   }
-  if (!ctx.userId || !ctx.profile) {
-    redirect("/login");
+  if (!ctx.userId) {
+    redirect(ctx.authError ? "/login?error=auth_error" : "/login");
   }
   return ctx;
 }
 
 export async function requireWorkspaceContext(): Promise<WorkspaceContext> {
   const ctx = await requireAuthenticatedUser();
-  if (!ctx.activeMembership || !ctx.activeOrganization || !ctx.profile || !ctx.userId) {
+  if (
+    ctx.memberships.length === 0 ||
+    !ctx.activeMembership ||
+    !ctx.activeOrganization ||
+    !ctx.profile ||
+    !ctx.userId
+  ) {
     redirect("/onboarding");
   }
   return {

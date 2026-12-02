@@ -563,9 +563,10 @@ create policy "Profiles: users insert own profile"
   with check (auth.uid() = id);
 
 -- Organizations: members read, admins update, creation strictly via RPC
+drop policy if exists "Organizations: members can view their organizations" on public.organizations;
 create policy "Organizations: members can view their organizations"
   on public.organizations for select
-  using (public.is_org_member(id));
+  using (owner_id = auth.uid() or public.is_org_member(id));
 
 create policy "Organizations: only org admins can update"
   on public.organizations for update
@@ -573,9 +574,10 @@ create policy "Organizations: only org admins can update"
   with check (public.get_org_role(id) = 'admin');
 
 -- Organization Members: members read co-members; admins update/delete; inserts via RPC only
+drop policy if exists "Organization members: view members in same org" on public.organization_members;
 create policy "Organization members: view members in same org"
   on public.organization_members for select
-  using (public.is_org_member(organization_id));
+  using (user_id = auth.uid() or public.is_org_member(organization_id));
 
 create policy "Organization members: admins update members"
   on public.organization_members for update

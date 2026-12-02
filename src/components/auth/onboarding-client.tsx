@@ -43,8 +43,9 @@ export function OnboardingClient({
         description: "Sie wurden als Administrator eingerichtet.",
         variant: "success",
       });
-      router.push("/dashboard");
-      router.refresh();
+      // Full navigation so server components receive the fresh workspace cookie
+      window.location.assign("/dashboard");
+      return;
     } catch (err) {
       setErrorMessage(
         err instanceof Error

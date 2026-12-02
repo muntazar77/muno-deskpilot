@@ -205,7 +205,7 @@ export function KnowledgeBaseClient({
           status,
         }),
       });
-      const data = await res.json();
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) {
         throw new Error(
           data.error ||
@@ -241,7 +241,7 @@ export function KnowledgeBaseClient({
         method: "DELETE",
       });
       if (!res.ok) {
-        const d = await res.json();
+        const d = (await res.json().catch(() => ({}))) as { error?: string };
         throw new Error(d.error || "Löschen fehlgeschlagen.");
       }
       toast({

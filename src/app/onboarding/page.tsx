@@ -5,7 +5,11 @@ import { requireAuthenticatedUser } from "@/lib/auth";
 
 export default async function OnboardingPage() {
   const ctx = await requireAuthenticatedUser();
-  if (ctx.activeOrganization) {
+  if (
+    ctx.memberships.length > 0 &&
+    ctx.activeMembership &&
+    ctx.activeOrganization
+  ) {
     redirect("/dashboard");
   }
 

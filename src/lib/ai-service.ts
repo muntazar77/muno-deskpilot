@@ -1,4 +1,4 @@
-import { GoogleGenAI } from "@google/genai";
+import { GoogleGenAI, Schema, Type } from "@google/genai";
 import { WorkspaceContext } from "@/lib/auth";
 import {
   getTicketDetail,
@@ -13,7 +13,11 @@ import {
   TicketAIAnalysisResult,
 } from "@/types/domain";
 
-const DEFAULT_GEMINI_MODEL = "gemini-4-hydrogen";
+const DEFAULT_GEMINI_MODEL = "gemini-2.5-flash-lite";
+const GEMINI_TIMEOUT_MS = 20_000;
+const NETWORK_RETRY_DELAY_MS = 400;
+const MAX_DESCRIPTION_CHARS = 2_000;
+const MAX_KB_CONTENT_CHARS = 500;
 
 export class AINotConfiguredError extends Error {
   constructor(
@@ -24,16 +28,27 @@ export class AINotConfiguredError extends Error {
   }
 }
 
-export function getConfiguredGeminiModel(): string {
-  const raw = (process.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL).trim();
-  if (
-    raw.startsWith("gemini-1.5") ||
-    raw.startsWith("gemini-2.0") ||
-    raw.startsWith("gemini-2.5")
+export class AIRateLimitError extends Error {
+  constructor(
+    message = "Das KI-Kontingent (Rate Limit) wurde vorübergehend erreicht. Bitte warten Sie einen kurzen Moment und versuchen Sie es erneut."
   ) {
-    return DEFAULT_GEMINI_MODEL;
+    super(message);
+    this.name = "AIRateLimitError";
   }
-  return raw;
+}
+
+export class AITimeoutError extends Error {
+  constructor(
+    message = "Die KI-Anfrage hat das Zeitlimit von 20 Sekunden überschritten. Bitte versuchen Sie es erneut."
+  ) {
+    super(message);
+    this.name = "AITimeoutError";
+  }
+}
+
+export function getConfiguredGeminiModel(): string {
+  const raw = (process.env.GEMINI_MODEL || "").trim();
+  return raw || DEFAULT_GEMINI_MODEL;
 }
 
 export function isGeminiConfigured(): boolean {
@@ -41,56 +56,54 @@ export function isGeminiConfigured(): boolean {
   return Boolean(key && key.trim().length > 10 && !key.includes("your-"));
 }
 
-const AI_RESPONSE_JSON_SCHEMA = {
-  type: "object",
+const AI_RESPONSE_SCHEMA: Schema = {
+  type: Type.OBJECT,
   properties: {
     problemSummary: {
-      type: "string",
-      description:
-        "Prägnante technische Zusammenfassung des gemeldeten IT-Problems auf Deutsch.",
+      type: Type.STRING,
+      description: "Kurze technische Zusammenfassung auf Deutsch (1-3 Sätze).",
     },
     suggestedCategory: {
-      type: "string",
+      type: Type.STRING,
       enum: [...TICKET_CATEGORIES],
     },
     suggestedPriority: {
-      type: "string",
+      type: Type.STRING,
       enum: [...TICKET_PRIORITIES],
     },
     classificationConfidence: {
-      type: "number",
-      description: "Konfidenzwert zwischen 0.0 und 1.0.",
+      type: Type.NUMBER,
+      description: "Konfidenz zwischen 0.0 und 1.0.",
     },
     rootCauses: {
-      type: "array",
-      items: { type: "string" },
-      description: "Wahrscheinlichste technische Ursachen (3 bis 4 Punkte).",
+      type: Type.ARRAY,
+      items: { type: Type.STRING },
+      description: "2 bis 3 wahrscheinlichste technische Ursachen (kompakt).",
     },
     missingInformation: {
-      type: "array",
-      items: { type: "string" },
-      description:
-        "Welche Rückfragen oder Telemetriedaten noch vom Benutzer benötigt werden.",
+      type: Type.ARRAY,
+      items: { type: Type.STRING },
+      description: "Bis zu 3 offene Rückfragen an den Benutzer.",
     },
     troubleshootingSteps: {
-      type: "array",
+      type: Type.ARRAY,
       items: {
-        type: "object",
+        type: Type.OBJECT,
         properties: {
-          stepNumber: { type: "integer" },
-          title: { type: "string" },
-          instruction: { type: "string" },
-          technicalCommandOrPath: { type: "string", nullable: true },
+          stepNumber: { type: Type.INTEGER },
+          title: { type: Type.STRING },
+          instruction: { type: Type.STRING },
+          technicalCommandOrPath: { type: Type.STRING, nullable: true },
           riskLevel: {
-            type: "string",
+            type: Type.STRING,
             enum: [
               "Niedrig",
               "Mittel",
               "Hoch — Manuelle Freigabe erforderlich",
             ],
           },
-          requiresVerification: { type: "boolean" },
-          verificationNote: { type: "string", nullable: true },
+          requiresVerification: { type: Type.BOOLEAN },
+          verificationNote: { type: Type.STRING, nullable: true },
         },
         required: [
           "stepNumber",
@@ -102,21 +115,22 @@ const AI_RESPONSE_JSON_SCHEMA = {
           "verificationNote",
         ],
       },
+      description: "2 bis 4 konkrete, knappe Lösungsschritte.",
     },
     draftReplyGerman: {
-      type: "string",
+      type: Type.STRING,
       description:
-        "Höflicher, professioneller deutscher Antwortentwurf an den Mitarbeiter (Sie-Form).",
+        "Höflicher, kompakter deutscher Antwortentwurf (Sie-Form).",
     },
     escalationRecommendation: {
-      type: "object",
+      type: Type.OBJECT,
       properties: {
-        shouldEscalate: { type: "boolean" },
-        targetTeam: { type: "string" },
-        urgencyReason: { type: "string" },
+        shouldEscalate: { type: Type.BOOLEAN },
+        targetTeam: { type: Type.STRING },
+        urgencyReason: { type: Type.STRING },
         handoverChecklist: {
-          type: "array",
-          items: { type: "string" },
+          type: Type.ARRAY,
+          items: { type: Type.STRING },
         },
       },
       required: [
@@ -127,10 +141,10 @@ const AI_RESPONSE_JSON_SCHEMA = {
       ],
     },
     safetyNotice: {
-      type: "string",
+      type: Type.STRING,
       nullable: true,
       description:
-        "Sicherheitshinweis bei administrativen Eingriffen, Berechtigungsänderungen oder potenziell destruktiven Befehlen.",
+        "Kurzer Sicherheitshinweis bei Admin- oder Risiko-Eingriffen, sonst null.",
     },
   },
   required: [
@@ -146,6 +160,12 @@ const AI_RESPONSE_JSON_SCHEMA = {
     "safetyNotice",
   ],
 };
+
+function truncateText(value: string, maxChars: number): string {
+  const trimmed = value.trim();
+  if (trimmed.length <= maxChars) return trimmed;
+  return `${trimmed.slice(0, maxChars).trimEnd()}…`;
+}
 
 function matchRelevantKnowledgeArticles(
   articles: KnowledgeArticle[],
@@ -182,7 +202,7 @@ function matchRelevantKnowledgeArticles(
     })
     .filter((entry) => entry.score > 0)
     .sort((a, b) => b.score - a.score)
-    .slice(0, 3);
+    .slice(0, 2);
 
   return {
     matchedArticles: scored.map((s) => s.art),
@@ -195,18 +215,145 @@ function matchRelevantKnowledgeArticles(
   };
 }
 
-async function withRetry<T>(fn: () => Promise<T>, maxRetries = 2): Promise<T> {
-  let lastError: unknown;
-  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+function getErrorStatusCode(err: unknown): number | undefined {
+  if (!err || typeof err !== "object") return undefined;
+  const candidate = err as {
+    status?: unknown;
+    statusCode?: unknown;
+    code?: unknown;
+  };
+  if (typeof candidate.status === "number") return candidate.status;
+  if (typeof candidate.statusCode === "number") return candidate.statusCode;
+  if (typeof candidate.code === "number") return candidate.code;
+  return undefined;
+}
+
+function getErrorText(err: unknown): string {
+  if (err instanceof Error) {
+    const causeMsg =
+      err.cause instanceof Error ? ` ${err.cause.message}` : "";
+    return `${err.name}: ${err.message}${causeMsg}`;
+  }
+  return String(err ?? "");
+}
+
+function isRateLimitError(err: unknown): boolean {
+  if (err instanceof AIRateLimitError) return true;
+  if (getErrorStatusCode(err) === 429) return true;
+  const text = getErrorText(err);
+  return (
+    /\b429\b/.test(text) ||
+    /RESOURCE_EXHAUSTED/i.test(text) ||
+    /too many requests/i.test(text) ||
+    /rate[\s_-]?limit/i.test(text) ||
+    /quota/i.test(text)
+  );
+}
+
+function isTimeoutError(err: unknown): boolean {
+  if (err instanceof AITimeoutError) return true;
+  const status = getErrorStatusCode(err);
+  if (status === 408 || status === 504) return true;
+  if (err instanceof Error) {
+    if (
+      err.name === "AbortError" ||
+      err.name === "TimeoutError" ||
+      err.name === "RequestTimeoutError"
+    ) {
+      return true;
+    }
+  }
+  const text = getErrorText(err);
+  return /timed?\s*out|abort(ed)?|deadline exceeded/i.test(text);
+}
+
+function isThinkingConfigUnsupportedError(err: unknown): boolean {
+  if (isRateLimitError(err) || isTimeoutError(err)) return false;
+  const status = getErrorStatusCode(err);
+  if (status !== undefined && status !== 400) return false;
+  const text = getErrorText(err);
+  return /thinking(?:_?config|_?budget)?|budget/i.test(text);
+}
+
+function isTransientNetworkError(err: unknown): boolean {
+  if (isRateLimitError(err) || isTimeoutError(err)) return false;
+  const status = getErrorStatusCode(err);
+  if (status !== undefined && status >= 400 && status < 500) {
+    return false;
+  }
+  const text = getErrorText(err);
+  return /fetch failed|ECONNRESET|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|UND_ERR_SOCKET|socket hang up|network\s?error/i.test(
+    text
+  );
+}
+
+async function runWithTimeout<T>(
+  fn: (signal: AbortSignal, remainingMs: number) => Promise<T>,
+  deadlineMs: number
+): Promise<T> {
+  const remainingMs = deadlineMs - Date.now();
+  if (remainingMs <= 0) {
+    throw new AITimeoutError();
+  }
+
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  const timeoutPromise = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      reject(new AITimeoutError());
+    }, remainingMs);
+  });
+
+  try {
+    return await Promise.race([fn(controller.signal, remainingMs), timeoutPromise]);
+  } catch (err) {
+    if (controller.signal.aborted || isTimeoutError(err)) {
+      throw new AITimeoutError();
+    }
+    throw err;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+async function callWithSingleNetworkRetry<T>(
+  fn: () => Promise<T>,
+  deadlineMs: number
+): Promise<T> {
+  for (let attempt = 0; attempt <= 1; attempt++) {
     try {
       return await fn();
     } catch (err) {
-      lastError = err;
-      if (attempt === maxRetries) break;
-      await new Promise((r) => setTimeout(r, 400 * (attempt + 1)));
+      if (isRateLimitError(err)) {
+        throw new AIRateLimitError();
+      }
+      if (isTimeoutError(err)) {
+        throw new AITimeoutError();
+      }
+      const canRetry =
+        attempt === 0 &&
+        isTransientNetworkError(err) &&
+        deadlineMs - Date.now() > NETWORK_RETRY_DELAY_MS + 1_000;
+      if (!canRetry) {
+        throw err;
+      }
+      await new Promise((resolve) => setTimeout(resolve, NETWORK_RETRY_DELAY_MS));
     }
   }
-  throw lastError;
+  throw new AITimeoutError();
+}
+
+function extractJsonText(rawText: string): string {
+  const trimmed = rawText.trim();
+  if (trimmed.startsWith("```")) {
+    return trimmed
+      .replace(/^```(?:json)?\s*/i, "")
+      .replace(/\s*```$/, "")
+      .trim();
+  }
+  return trimmed;
 }
 
 export async function runSupportAIAnalysis(
@@ -245,6 +392,7 @@ export async function runSupportAIAnalysis(
 
   const modelName = getConfiguredGeminiModel();
   const startedAt = Date.now();
+  const deadlineMs = startedAt + GEMINI_TIMEOUT_MS;
   const inputCharCount = title.length + description.length;
 
   const kbContextText =
@@ -252,60 +400,86 @@ export async function runSupportAIAnalysis(
       ? matchedArticles
           .map(
             (a) =>
-              `[Interne Wissensdatenbank: "${a.title}" | Kategorie: ${a.category}]\n${a.excerpt}\n${a.content}`
+              `- [${a.category}] ${a.title}: ${a.excerpt} ${truncateText(a.content, MAX_KB_CONTENT_CHARS)}`
           )
-          .join("\n\n---\n\n")
-      : "Keine direkt passenden internen Wissensdatenbank-Artikel gefunden.";
+          .join("\n")
+      : "Keine passenden Artikel.";
 
-  const systemInstruction = `Du bist ein erfahrener deutscher 1st- und 2nd-Level IT-Support-Spezialist für MonoDesk.
-Analysiere das vorliegende IT-Ticket oder technische Problem präzise, strukturiert und praxisnah.
-WICHTIGE REGELN:
-1. Antworte ausschließlich auf Deutsch in professioneller IT-Service-Desk-Sprache.
-2. Erfinde niemals fiktive Befehle, Richtlinien oder geprüfte Fakten. Wenn Informationen fehlen oder unsicher sind, benenne diese offen unter "missingInformation".
-3. Führe niemals Befehle automatisch aus. Kennzeichne potenziell risikobehaftete Aktionen (z. B. Admin-Befehle, Registry-/Firewall-Änderungen, Kontolöschungen oder Berechtigungsänderungen) mit "Mittel" oder "Hoch — Manuelle Freigabe erforderlich" sowie "requiresVerification": true und erkläre die Risiken.
-4. Nutze bereitgestellte interne Wissensdatenbank-Artikel als Kontext, aber stelle allgemeine Empfehlungen getrennt davon dar.`;
+  const systemInstruction =
+    "Du bist ein deutscher 1st/2nd-Level IT-Support-Spezialist für MonoDesk. Antworte knapp, präzise und ausschließlich auf Deutsch als valides JSON gemäß Schema. Erfinde keine Befehle oder Fakten; nenne offene Punkte unter missingInformation. Markiere Admin- oder Risiko-Schritte mit requiresVerification=true.";
 
-  const prompt = `Aktionstyp: ${input.actionType}
-Anfragender Mitarbeiter: ${requesterName}
-Betroffenes System/Gerät: ${affectedDevice}
-Betreff: ${title}
-Problembeschreibung:
-${description}
-
-Relevante interne Wissensdatenbank-Artikel der Organisation:
+  const prompt = `Aktion: ${input.actionType}
+Mitarbeiter: ${requesterName} | Gerät: ${affectedDevice}
+Betreff: ${truncateText(title, 200)}
+Problem: ${truncateText(description, MAX_DESCRIPTION_CHARS)}
+Wissensdatenbank:
 ${kbContextText}`;
 
-  try {
-    const client = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
-    const interaction = await withRetry(() =>
-      client.interactions.create({
-        model: modelName,
-        system_instruction: systemInstruction,
-        input: prompt,
-        response_format: {
-          type: "text",
-          mime_type: "application/json",
-          schema: AI_RESPONSE_JSON_SCHEMA,
+  const invokeModel = async (includeThinkingConfig: boolean): Promise<string> => {
+    return runWithTimeout(async (abortSignal, remainingMs) => {
+      const client = new GoogleGenAI({
+        apiKey: process.env.GEMINI_API_KEY,
+        apiVersion: "v1beta",
+        httpOptions: {
+          timeout: remainingMs,
+          retryOptions: { attempts: 1 },
         },
-      })
+      });
+
+      const response = await client.models.generateContent({
+        model: modelName,
+        contents: prompt,
+        config: {
+          systemInstruction,
+          responseMimeType: "application/json",
+          responseSchema: AI_RESPONSE_SCHEMA,
+          temperature: 0.2,
+          abortSignal,
+          ...(includeThinkingConfig
+            ? { thinkingConfig: { thinkingBudget: 0 } }
+            : {}),
+        },
+      });
+
+      const text = response.text;
+      if (!text) {
+        throw new Error(
+          "Das KI-Modell hat keine strukturierte Antwort zurückgegeben."
+        );
+      }
+      return text;
+    }, deadlineMs);
+  };
+
+  try {
+    const rawText = await callWithSingleNetworkRetry(async () => {
+      try {
+        return await invokeModel(true);
+      } catch (err) {
+        if (isThinkingConfigUnsupportedError(err)) {
+          return await invokeModel(false);
+        }
+        throw err;
+      }
+    }, deadlineMs);
+
+    const parsed = aiStructuredOutputSchema.parse(
+      JSON.parse(extractJsonText(rawText))
     );
 
-    const rawText = interaction.output_text;
-    if (!rawText) {
-      throw new Error("Das KI-Modell hat keine strukturierte Antwort zurückgegeben.");
+    try {
+      await logAIDiagnostic(ctx, {
+        ticketId: input.ticketId,
+        actionType: input.actionType,
+        modelUsed: modelName,
+        kbArticleIds: matchedArticles.map((a) => a.id),
+        status: "success",
+        inputCharCount,
+        latencyMs: Date.now() - startedAt,
+      });
+    } catch {
+      // Non-fatal diagnostic logging failure
     }
-
-    const parsed = aiStructuredOutputSchema.parse(JSON.parse(rawText));
-
-    await logAIDiagnostic(ctx, {
-      ticketId: input.ticketId,
-      actionType: input.actionType,
-      modelUsed: modelName,
-      kbArticleIds: matchedArticles.map((a) => a.id),
-      status: "success",
-      inputCharCount,
-      latencyMs: Date.now() - startedAt,
-    });
 
     return {
       ...parsed,
@@ -316,15 +490,29 @@ ${kbContextText}`;
       matchedKnowledgeArticles: references,
     };
   } catch (err) {
-    await logAIDiagnostic(ctx, {
-      ticketId: input.ticketId,
-      actionType: input.actionType,
-      modelUsed: modelName,
-      kbArticleIds: matchedArticles.map((a) => a.id),
-      status: "error",
-      inputCharCount,
-      latencyMs: Date.now() - startedAt,
-    });
+    try {
+      await logAIDiagnostic(ctx, {
+        ticketId: input.ticketId,
+        actionType: input.actionType,
+        modelUsed: modelName,
+        kbArticleIds: matchedArticles.map((a) => a.id),
+        status: "error",
+        inputCharCount,
+        latencyMs: Date.now() - startedAt,
+      });
+    } catch {
+      // Non-fatal diagnostic logging failure
+    }
+
+    if (err instanceof AINotConfiguredError || err instanceof AIRateLimitError || err instanceof AITimeoutError) {
+      throw err;
+    }
+    if (isRateLimitError(err)) {
+      throw new AIRateLimitError();
+    }
+    if (isTimeoutError(err)) {
+      throw new AITimeoutError();
+    }
     throw err;
   }
 }

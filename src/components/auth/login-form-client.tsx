@@ -37,6 +37,12 @@ export function LoginFormClient({
     if (initialError === "auth_callback_failed") {
       return "Der Bestätigungs- oder Wiederherstellungslink ist ungültig oder abgelaufen.";
     }
+    if (
+      initialError === "auth_error" ||
+      initialError === "session_unavailable"
+    ) {
+      return "Ihre Sitzung konnte derzeit nicht überprüft werden. Bitte melden Sie sich erneut an.";
+    }
     return null;
   });
 
@@ -51,7 +57,9 @@ export function LoginFormClient({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email, password }),
       });
-      const data = await response.json();
+      const data = (await response.json().catch(() => ({}))) as {
+        error?: string;
+      };
 
       if (!response.ok) {
         throw new Error(data.error || "Anmeldung fehlgeschlagen.");

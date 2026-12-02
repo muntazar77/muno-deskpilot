@@ -85,8 +85,15 @@ export function UsersManagementClient({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ memberId, ...patch }),
       });
-      const data = await res.json();
-      if (!res.ok) {
+      const data = (await res.json().catch(() => ({}))) as {
+        member?: {
+          profile: { full_name: string };
+          role: UserRole;
+          status: "active" | "suspended";
+        };
+        error?: string;
+      };
+      if (!res.ok || !data.member) {
         throw new Error(
           data.error || "Mitglied konnte nicht aktualisiert werden."
         );
@@ -117,7 +124,7 @@ export function UsersManagementClient({
       const res = await fetch(`/api/users/${memberToRemove.id}`, {
         method: "DELETE",
       });
-      const data = await res.json();
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) {
         throw new Error(data.error || "Mitglied konnte nicht entfernt werden.");
       }
@@ -149,8 +156,11 @@ export function UsersManagementClient({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email: inviteEmail, role: inviteRole }),
       });
-      const data = await res.json();
-      if (!res.ok) {
+      const data = (await res.json().catch(() => ({}))) as {
+        inviteUrl?: string;
+        error?: string;
+      };
+      if (!res.ok || !data.inviteUrl) {
         throw new Error(data.error || "Einladung konnte nicht erstellt werden.");
       }
       setGeneratedInviteUrl(data.inviteUrl);
@@ -178,7 +188,7 @@ export function UsersManagementClient({
         method: "DELETE",
       });
       if (!res.ok) {
-        const d = await res.json();
+        const d = (await res.json().catch(() => ({}))) as { error?: string };
         throw new Error(d.error || "Widerrufen fehlgeschlagen.");
       }
       toast({
@@ -197,9 +207,17 @@ export function UsersManagementClient({
 
   const handleCopyInviteUrl = async () => {
     if (!generatedInviteUrl) return;
-    await navigator.clipboard.writeText(generatedInviteUrl);
-    setCopiedUrl(true);
-    setTimeout(() => setCopiedUrl(false), 2000);
+    try {
+      await navigator.clipboard.writeText(generatedInviteUrl);
+      setCopiedUrl(true);
+      setTimeout(() => setCopiedUrl(false), 2000);
+    } catch {
+      toast({
+        title: "Kopieren fehlgeschlagen",
+        description: "Bitte kopieren Sie den Einladungslink manuell.",
+        variant: "error",
+      });
+    }
   };
 
   return (
@@ -305,7 +323,17 @@ export function UsersManagementClient({
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200">
-              {filteredMembers.map((m) => {
+              {filteredMembers.length === 0 ? (
+                <tr>
+                  <td
+                    colSpan={5}
+                    className="px-4 py-10 text-center text-xs text-slate-500"
+                  >
+                    Keine passenden Mitglieder gefunden.
+                  </td>
+                </tr>
+              ) : (
+                filteredMembers.map((m) => {
                 const isSelf = m.user_id === currentUserId;
                 return (
                   <tr key={m.id} className="transition hover:bg-slate-50">
@@ -407,7 +435,8 @@ export function UsersManagementClient({
                     </td>
                   </tr>
                 );
-              })}
+              })
+              )}
             </tbody>
           </table>
         </div>
@@ -588,8 +617,9 @@ export function UsersManagementClient({
           </button>
           <button
             type="button"
+            disabled={Boolean(updatingId)}
             onClick={handleRemoveMember}
-            className="rounded-lg bg-rose-600 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-700 cursor-pointer"
+            className="rounded-lg bg-rose-600 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-60 cursor-pointer"
           >
             Mitglied entfernen
           </button>

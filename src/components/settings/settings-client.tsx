@@ -70,7 +70,7 @@ export function SettingsClient({
           location: location || null,
         }),
       });
-      const data = await res.json();
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) {
         throw new Error(data.error || "Profil konnte nicht gespeichert werden.");
       }
@@ -103,8 +103,11 @@ export function SettingsClient({
           ticketPrefix: ticketPrefix.toUpperCase(),
         }),
       });
-      const data = await res.json();
-      if (!res.ok) {
+      const data = (await res.json().catch(() => ({}))) as {
+        organization?: { name: string };
+        error?: string;
+      };
+      if (!res.ok || !data.organization) {
         throw new Error(
           data.error || "Organisationseinstellungen konnten nicht gespeichert werden."
         );

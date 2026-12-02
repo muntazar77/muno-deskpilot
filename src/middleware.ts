@@ -76,18 +76,29 @@ export async function middleware(request: NextRequest) {
     }
   );
 
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  let user = null;
+  let sessionCheckFailed = false;
+  try {
+    const {
+      data: { user: resolvedUser },
+    } = await supabase.auth.getUser();
+    user = resolvedUser;
+  } catch {
+    sessionCheckFailed = true;
+  }
 
   if (!user && isProtected) {
     const loginUrl = request.nextUrl.clone();
     loginUrl.pathname = "/login";
-    loginUrl.searchParams.set("next", pathname);
+    if (sessionCheckFailed) {
+      loginUrl.searchParams.set("error", "session_unavailable");
+    } else {
+      loginUrl.searchParams.set("next", pathname);
+    }
     return NextResponse.redirect(loginUrl);
   }
 
-  if (user && isAuthPage) {
+  if (user && isAuthPage && !request.nextUrl.searchParams.has("error")) {
     const dashUrl = request.nextUrl.clone();
     dashUrl.pathname = "/dashboard";
     dashUrl.searchParams.delete("next");

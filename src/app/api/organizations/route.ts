@@ -7,7 +7,10 @@ import {
   getAuthContext,
 } from "@/lib/auth";
 import { updateOrganizationSettings } from "@/lib/repository";
-import { createSupabaseServerClient } from "@/lib/supabase/server";
+import {
+  createSupabaseAdminClient,
+  createSupabaseServerClient,
+} from "@/lib/supabase/server";
 import {
   createOrganizationSchema,
   updateOrganizationSchema,
@@ -51,9 +54,32 @@ export async function POST(request: Request) {
     }
 
     const supabase = await createSupabaseServerClient();
+
+    // Ensure profile row exists before creating organization (owner_id FK -> profiles.id)
+    if (auth.profile) {
+      const profilePayload = {
+        id: auth.userId,
+        email: auth.profile.email,
+        full_name: auth.profile.full_name,
+        department: auth.profile.department || "Allgemein",
+        job_title: auth.profile.job_title || "Mitarbeiter",
+        avatar_initials: auth.profile.avatar_initials || "MD",
+      };
+      const adminClient = createSupabaseAdminClient();
+      if (adminClient) {
+        await adminClient
+          .from("profiles")
+          .upsert(profilePayload, { onConflict: "id" });
+      } else {
+        await supabase
+          .from("profiles")
+          .upsert(profilePayload, { onConflict: "id" });
+      }
+    }
+
     const slug = slugifyOrg(parsed.data.name);
 
-    const { data: org, error } = await supabase.rpc(
+    const { data: rpcData, error } = await supabase.rpc(
       "create_organization_with_owner",
       {
         org_name: parsed.data.name.trim(),
@@ -61,7 +87,9 @@ export async function POST(request: Request) {
       }
     );
 
-    if (error || !org) {
+    const org = Array.isArray(rpcData) ? rpcData[0] : rpcData;
+
+    if (error || !org || !org.id) {
       return NextResponse.json(
         {
           error:
@@ -81,7 +109,16 @@ export async function POST(request: Request) {
       maxAge: 60 * 60 * 24 * 30,
     });
 
-    return NextResponse.json({ organization: org }, { status: 201 });
+    return NextResponse.json(
+      {
+        organization: {
+          id: String(org.id),
+          name: String(org.name),
+          slug: String(org.slug),
+        },
+      },
+      { status: 201 }
+    );
   } catch {
     return NextResponse.json(
       { error: "Fehler beim Erstellen des Arbeitsbereichs." },

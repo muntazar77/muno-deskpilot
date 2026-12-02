@@ -204,7 +204,7 @@ export function TicketsTableClient({
       const res = await fetch(`/api/tickets/${ticketToDelete.id}`, {
         method: "DELETE",
       });
-      const data = await res.json();
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) {
         throw new Error(data.error || "Ticket konnte nicht gelöscht werden.");
       }

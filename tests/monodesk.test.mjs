@@ -122,7 +122,7 @@ test("3. Gemini AI Service uses @google/genai, enforces server-only API key & no
   );
 
   assert.equal(aiSource.includes('from "@google/genai"'), true);
-  assert.equal(aiSource.includes("client.interactions.create"), true);
+  assert.equal(aiSource.includes("client.models.generateContent"), true);
   assert.equal(aiSource.includes("AINotConfiguredError"), true);
   assert.equal(aiSource.includes("demo_fallback"), false);
   assert.equal(aiSource.includes("NEXT_PUBLIC_GEMINI"), false);

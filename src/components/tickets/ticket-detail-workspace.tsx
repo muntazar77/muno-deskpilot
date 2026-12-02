@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -20,6 +20,7 @@ import {
   MessageSquare,
   Paperclip,
   Phone,
+  RotateCcw,
   Send,
   ShieldAlert,
   Sparkles,
@@ -51,6 +52,24 @@ import {
   TicketStatus,
   UserProfile,
 } from "@/types/domain";
+
+const CLIENT_AI_TIMEOUT_MS = 25_000;
+
+function getGermanAIErrorMessage(status: number, serverError?: string): string {
+  if (serverError && serverError.trim().length > 0) {
+    return serverError;
+  }
+  if (status === 429) {
+    return "Das KI-Kontingent (Rate Limit) wurde vorübergehend erreicht. Bitte warten Sie einen kurzen Moment und versuchen Sie es erneut.";
+  }
+  if (status === 504) {
+    return "Die KI-Anfrage hat das Zeitlimit überschritten. Bitte versuchen Sie es erneut.";
+  }
+  if (status === 503) {
+    return "Der KI-Dienst ist derzeit nicht konfiguriert oder nicht verfügbar.";
+  }
+  return "Die KI-Analyse konnte nicht abgeschlossen werden. Bitte versuchen Sie es erneut.";
+}
 
 const AI_QUICK_ACTIONS: {
   id: TicketAIAnalysisResult["actionType"];
@@ -127,11 +146,18 @@ export function TicketDetailWorkspace({
   const [editDevice, setEditDevice] = useState(ticket.affected_device || "");
 
   // AI Assistant state
+  const aiAbortRef = useRef<AbortController | null>(null);
   const [aiLoading, setAiLoading] = useState(false);
   const [activeAiAction, setActiveAiAction] =
     useState<TicketAIAnalysisResult["actionType"]>("analyze");
   const [aiResult, setAiResult] = useState<TicketAIAnalysisResult | null>(null);
   const [aiError, setAiError] = useState<string | null>(null);
+
+  useEffect(() => {
+    return () => {
+      aiAbortRef.current?.abort();
+    };
+  }, []);
 
   const publicComments = comments.filter((c) => c.visibility !== "internal");
   const internalNotes = comments.filter((c) => c.visibility === "internal");
@@ -155,7 +181,7 @@ export function TicketDetailWorkspace({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(patch),
       });
-      const data = await res.json();
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) {
         throw new Error(data.error || "Aktualisierung fehlgeschlagen.");
       }
@@ -205,7 +231,7 @@ export function TicketDetailWorkspace({
           is_ai_assisted: !isInternal && isAiDraftLoaded,
         }),
       });
-      const data = await res.json();
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) {
         throw new Error(data.error || "Nachricht konnte nicht gesendet werden.");
       }
@@ -252,8 +278,11 @@ export function TicketDetailWorkspace({
         method: "POST",
         body: formData,
       });
-      const data = await res.json();
-      if (!res.ok) {
+      const data = (await res.json().catch(() => ({}))) as {
+        attachment?: { file_name: string };
+        error?: string;
+      };
+      if (!res.ok || !data.attachment) {
         throw new Error(data.error || "Upload fehlgeschlagen.");
       }
       toast({
@@ -279,6 +308,13 @@ export function TicketDetailWorkspace({
   const handleRunAIAction = async (
     actionType: TicketAIAnalysisResult["actionType"]
   ) => {
+    if (aiLoading) return;
+
+    aiAbortRef.current?.abort();
+    const controller = new AbortController();
+    aiAbortRef.current = controller;
+    const timeoutId = setTimeout(() => controller.abort(), CLIENT_AI_TIMEOUT_MS);
+
     setActiveAiAction(actionType);
     setAiError(null);
     setAiLoading(true);
@@ -286,18 +322,29 @@ export function TicketDetailWorkspace({
       const res = await fetch("/api/ai/assist", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        signal: controller.signal,
         body: JSON.stringify({
           actionType,
           ticketId: ticket.id,
         }),
       });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || "KI-Analyse fehlgeschlagen.");
+      const data = (await res.json().catch(() => ({}))) as {
+        analysis?: TicketAIAnalysisResult;
+        error?: string;
+      };
+      if (!res.ok || !data.analysis) {
+        throw new Error(getGermanAIErrorMessage(res.status, data.error));
       }
       setAiResult(data.analysis);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : "Unbekannter Fehler";
+      const isAbort =
+        controller.signal.aborted ||
+        (err instanceof Error && err.name === "AbortError");
+      const msg = isAbort
+        ? "Die KI-Anfrage hat das Zeitlimit überschritten. Bitte versuchen Sie es erneut."
+        : err instanceof Error
+          ? err.message
+          : "Ein unerwarteter Fehler ist aufgetreten.";
       setAiError(msg);
       toast({
         title: "KI-Assistent Hinweis",
@@ -305,6 +352,10 @@ export function TicketDetailWorkspace({
         variant: "error",
       });
     } finally {
+      clearTimeout(timeoutId);
+      if (aiAbortRef.current === controller) {
+        aiAbortRef.current = null;
+      }
       setAiLoading(false);
     }
   };
@@ -327,7 +378,7 @@ export function TicketDetailWorkspace({
         method: "DELETE",
       });
       if (!res.ok) {
-        const d = await res.json();
+        const d = (await res.json().catch(() => ({}))) as { error?: string };
         throw new Error(d.error || "Ticket konnte nicht gelöscht werden.");
       }
       toast({
@@ -342,6 +393,7 @@ export function TicketDetailWorkspace({
         description: err instanceof Error ? err.message : "Unbekannter Fehler",
         variant: "error",
       });
+    } finally {
       setUpdatingField(false);
     }
   };
@@ -920,33 +972,39 @@ export function TicketDetailWorkspace({
 
             {activeTab === "activity" && (
               <div className="p-5">
-                <ol className="space-y-4">
-                  {activities.map((act) => (
-                    <li
-                      key={act.id}
-                      className="flex items-start justify-between gap-4 border-b border-slate-100 pb-3 last:border-0"
-                    >
-                      <div className="flex items-start gap-2.5">
-                        <span
-                          aria-hidden="true"
-                          className="mt-1.5 h-2 w-2 rounded-full bg-blue-600 shrink-0"
-                        />
-                        <div className="text-xs">
-                          <p className="font-medium text-slate-900">
-                            {act.summary}
-                          </p>
-                          <p className="mt-0.5 text-[11px] text-slate-500">
-                            Durchgeführt von:{" "}
-                            {act.actor ? act.actor.full_name : "System"}
-                          </p>
+                {activities.length === 0 ? (
+                  <p className="py-6 text-center text-xs text-slate-500">
+                    Noch keine Aktivitäten protokolliert.
+                  </p>
+                ) : (
+                  <ol className="space-y-4">
+                    {activities.map((act) => (
+                      <li
+                        key={act.id}
+                        className="flex items-start justify-between gap-4 border-b border-slate-100 pb-3 last:border-0"
+                      >
+                        <div className="flex items-start gap-2.5">
+                          <span
+                            aria-hidden="true"
+                            className="mt-1.5 h-2 w-2 rounded-full bg-blue-600 shrink-0"
+                          />
+                          <div className="text-xs">
+                            <p className="font-medium text-slate-900">
+                              {act.summary}
+                            </p>
+                            <p className="mt-0.5 text-[11px] text-slate-500">
+                              Durchgeführt von:{" "}
+                              {act.actor ? act.actor.full_name : "System"}
+                            </p>
+                          </div>
                         </div>
-                      </div>
-                      <span className="shrink-0 text-[11px] text-slate-400">
-                        {formatRelativeTimeDe(act.created_at)}
-                      </span>
-                    </li>
-                  ))}
-                </ol>
+                        <span className="shrink-0 text-[11px] text-slate-400">
+                          {formatRelativeTimeDe(act.created_at)}
+                        </span>
+                      </li>
+                    ))}
+                  </ol>
+                )}
               </div>
             )}
           </div>
@@ -1048,21 +1106,50 @@ export function TicketDetailWorkspace({
                           {action.subtitle}
                         </p>
                       </div>
-                      <ChevronRight
-                        aria-hidden="true"
-                        className="h-4 w-4 text-slate-400"
-                      />
+                      {aiLoading && activeAiAction === action.id ? (
+                        <Loader2
+                          aria-hidden="true"
+                          className="h-4 w-4 animate-spin text-violet-600"
+                        />
+                      ) : (
+                        <ChevronRight
+                          aria-hidden="true"
+                          className="h-4 w-4 text-slate-400"
+                        />
+                      )}
                     </button>
                   ))}
                 </div>
               </div>
 
-              {aiError && (
+              {aiError && !aiLoading && (
                 <div
                   role="alert"
-                  className="mt-4 rounded-lg border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800"
+                  className="mt-4 space-y-2.5 rounded-lg border border-rose-200 bg-rose-50 p-3.5 text-xs text-rose-800"
                 >
-                  {aiError}
+                  <div className="flex items-start gap-2">
+                    <AlertCircle
+                      aria-hidden="true"
+                      className="mt-0.5 h-4 w-4 shrink-0 text-rose-600"
+                    />
+                    <div>
+                      <p className="font-semibold text-rose-900">
+                        KI-Analyse fehlgeschlagen
+                      </p>
+                      <p className="mt-0.5 leading-relaxed">{aiError}</p>
+                    </div>
+                  </div>
+                  {isGeminiLive && (
+                    <button
+                      type="button"
+                      disabled={aiLoading}
+                      onClick={() => handleRunAIAction(activeAiAction)}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-rose-300 bg-white px-3 py-1.5 text-xs font-semibold text-rose-800 transition hover:bg-rose-100 disabled:opacity-50 cursor-pointer"
+                    >
+                      <RotateCcw aria-hidden="true" className="h-3.5 w-3.5" />
+                      <span>Erneut versuchen</span>
+                    </button>
+                  )}
                 </div>
               )}
 

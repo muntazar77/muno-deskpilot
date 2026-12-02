@@ -75,8 +75,11 @@ export function AppShell({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ organizationId: orgId }),
       });
-      const data = await res.json();
-      if (!res.ok) {
+      const data = (await res.json().catch(() => ({}))) as {
+        organization?: { name: string };
+        error?: string;
+      };
+      if (!res.ok || !data.organization) {
         throw new Error(data.error || "Arbeitsbereich konnte nicht gewechselt werden.");
       }
       toast({

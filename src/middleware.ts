@@ -13,8 +13,13 @@ const PROTECTED_PREFIXES = [
 
 const AUTH_PAGES = ["/login", "/register"];
 
+function getNormalizedSupabaseUrl(): string {
+  const raw = process.env.NEXT_PUBLIC_SUPABASE_URL || "";
+  return raw.trim().replace(/\/rest\/v1\/?$/, "").replace(/\/$/, "");
+}
+
 function isSupabaseEnvConfigured(): boolean {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const url = getNormalizedSupabaseUrl();
   const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
   return Boolean(
     url &&
@@ -45,7 +50,7 @@ export async function middleware(request: NextRequest) {
   let supabaseResponse = NextResponse.next({ request });
 
   const supabase = createServerClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
+    getNormalizedSupabaseUrl(),
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
     {
       cookies: {

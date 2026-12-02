@@ -2,8 +2,13 @@ import { createServerClient } from "@supabase/ssr";
 import { createClient } from "@supabase/supabase-js";
 import { cookies } from "next/headers";
 
+export function getSupabaseUrl(): string {
+  const raw = process.env.NEXT_PUBLIC_SUPABASE_URL || "";
+  return raw.trim().replace(/\/rest\/v1\/?$/, "").replace(/\/$/, "");
+}
+
 export function isSupabaseConfigured(): boolean {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const url = getSupabaseUrl();
   const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
   return Boolean(
     url &&
@@ -15,7 +20,7 @@ export function isSupabaseConfigured(): boolean {
 }
 
 export async function createSupabaseServerClient() {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const url = getSupabaseUrl();
   const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
 
   if (!url || !anonKey || !isSupabaseConfigured()) {
@@ -55,7 +60,7 @@ export async function createSupabaseServerClient() {
  * NEVER import or call from browser code.
  */
 export function createSupabaseAdminClient() {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const url = getSupabaseUrl();
   const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
 
   if (!url || !serviceRoleKey || !isSupabaseConfigured()) {
